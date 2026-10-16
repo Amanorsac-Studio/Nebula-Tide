@@ -114,6 +114,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 14
           name: NebulaTide-Windows
           path: dist/*
 
@@ -347,6 +348,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 14
           name: NebulaTide-macOS
           path: dist/*
 
@@ -548,6 +550,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
+          retention-days: 14
           name: NebulaTide-iOS
           if-no-files-found: warn
           path: |
@@ -716,6 +719,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 14
           name: NebulaTide-Android
           path: |
             NebulaTide*Android*.apk
