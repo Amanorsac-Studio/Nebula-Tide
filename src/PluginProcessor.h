@@ -141,6 +141,9 @@ public:
     // move, back up and delete. Nothing here is encrypted — there is nothing
     // of ours in it to protect.
     static juce::File userContentDir();
+    // The name a preset is actually saved under: trimmed, filesystem-safe,
+    // at most 48 characters. Studio shows this rather than what was typed.
+    static juce::String cleanPresetName (const juce::String& raw);
     struct UserSlot { int key = 0; juce::File file; };
     // Copies the chosen audio into the user folder and rewrites the manifest.
     juce::Result saveUserPreset (const juce::String& name, juce::Colour colour,

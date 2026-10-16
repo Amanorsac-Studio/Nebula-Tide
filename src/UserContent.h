@@ -15,6 +15,48 @@
 namespace usercontent
 {
 
+// What the file picker hands back, as a file on disk. On a desktop that is
+// the file itself. On Android the picker returns a content:// link with no
+// path at all, and reading that link as a path found nothing - so a chosen
+// sound never reached its slot and saving said "add at least one key". The
+// link is read through and written to a scratch file carrying its own name,
+// which the save then copies into the user folder like any other.
+inline juce::File localCopyOf (const juce::URL& url)
+{
+    if (url.isLocalFile())
+        return url.getLocalFile();
+
+    auto name = url.getFileName();
+    if (name.isEmpty())
+        name = "picked-" + juce::String (juce::Time::currentTimeMillis()) + ".wav";
+
+    const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                         .getChildFile ("NebulaTide-picked");
+    dir.createDirectory();
+    const auto dest = dir.getChildFile (juce::File::createLegalFileName (name));
+
+    auto in = url.createInputStream (juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress));
+    if (in == nullptr)
+        return {};
+    dest.deleteFile();
+    juce::FileOutputStream out (dest);
+    if (! out.openedOk() || out.writeFromInputStream (*in, -1) <= 0)
+        return {};
+    out.flush();
+    return dest;
+}
+
+inline juce::Array<juce::File> localCopiesOf (const juce::Array<juce::URL>& urls)
+{
+    juce::Array<juce::File> out;
+    for (const auto& u : urls)
+    {
+        const auto f = localCopyOf (u);
+        if (f.existsAsFile()) out.add (f);
+    }
+    return out;
+}
+
 inline int parseKeyToken (const juce::String& token)
 {
     static const std::pair<const char*, int> map[] = {

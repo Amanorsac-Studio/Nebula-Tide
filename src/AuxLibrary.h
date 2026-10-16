@@ -1,5 +1,6 @@
 #pragma once
 #include "PluginProcessor.h"
+#include "UserContent.h"
 
 namespace colours { extern const juce::Colour bgDeep, foam, textDim; extern juce::Colour bgMid, sea, seaBright; }
 namespace ui
@@ -180,7 +181,7 @@ private:
             {
                 int added = 0;
                 juce::String last;
-                for (const auto& f : fc.getResults())
+                for (const auto& f : usercontent::localCopiesOf (fc.getURLResults()))
                 {
                     const auto r = processor.importAuxSound (cat, f);
                     if (r.wasOk()) ++added; else last = r.getErrorMessage();

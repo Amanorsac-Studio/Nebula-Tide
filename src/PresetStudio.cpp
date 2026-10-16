@@ -264,9 +264,11 @@ void PresetStudio::browseForSlot (int key)
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [this, key] (const juce::FileChooser& fc)
         {
-            const auto f = fc.getResult();
+            const auto f = usercontent::localCopyOf (fc.getURLResult());
             if (f.existsAsFile() && key >= 0 && key < slots.size())
                 slots[key]->setFile (f);
+            else if (fc.getURLResult().isEmpty() == false)
+                say ("That file could not be read.", true);
         });
 }
 
@@ -412,8 +414,8 @@ void PresetStudio::importPack()
                                  | juce::FileBrowserComponent::canSelectFiles,
         [this] (const juce::FileChooser& fc)
         {
-            const auto src = fc.getResult();
-            if (src != juce::File()) acceptPack (src);
+            const auto src = usercontent::localCopyOf (fc.getURLResult());
+            if (src.existsAsFile()) acceptPack (src);
         });
 }
 
@@ -494,14 +496,16 @@ void PresetStudio::save()
         return;
     }
 
-    editingName = nameBox.getText().trim();
+    // The saved name, not the typed one: symbols and accents are dropped on
+    // the way to disk, and loading by the typed name found nothing.
+    editingName = NebulaTideProcessor::cleanPresetName (nameBox.getText());
     processor.reloadLibrary();
     if (libraryChanged) libraryChanged();
     // Point the slots at the copies in the user folder, not the originals —
     // otherwise moving or deleting the source file would appear to break a
     // preset that is actually fine.
     loadPreset (editingName);
-    say ("Saved. It is in your preset list now.", false);
+    say ("Saved as \"" + editingName + "\". It is in your preset list now.", false);
 }
 
 void PresetStudio::removeCurrent()
@@ -547,7 +551,7 @@ void PresetStudio::importAux (int cat)
         {
             int added = 0;
             juce::String lastError;
-            for (const auto& f : fc.getResults())
+            for (const auto& f : usercontent::localCopiesOf (fc.getURLResults()))
             {
                 const auto r = processor.importAuxSound (cat, f);
                 if (r.wasOk()) ++added; else lastError = r.getErrorMessage();

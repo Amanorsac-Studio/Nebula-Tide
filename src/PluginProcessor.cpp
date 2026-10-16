@@ -1580,6 +1580,8 @@ static juce::String sanitiseName (const juce::String& raw)
     return n.substring (0, 48).trim();
 }
 
+juce::String NebulaTideProcessor::cleanPresetName (const juce::String& raw) { return sanitiseName (raw); }
+
 void NebulaTideProcessor::scanUserContent()
 {
     const auto dir = userContentDir();
@@ -1692,7 +1694,9 @@ juce::Result NebulaTideProcessor::saveUserPreset (const juce::String& rawName, j
 {
     const auto name = sanitiseName (rawName);
     if (name.isEmpty())
-        return juce::Result::fail ("Give the preset a name.");
+        return juce::Result::fail (rawName.trim().isEmpty()
+                                     ? "Give the preset a name."
+                                     : "The name needs at least one letter or number (accents and symbols are dropped).");
 
     // A user preset must not shadow one of ours: same name, two entries, and
     // no way to tell which is which in the list.
@@ -1712,18 +1716,30 @@ juce::Result NebulaTideProcessor::saveUserPreset (const juce::String& rawName, j
 
     const auto fileStem = name.replaceCharacter (' ', '_');
 
-    // Clear this preset's old files first, so removing a key really removes it.
-    for (auto& old : dir.findChildFiles (juce::File::findFiles, false, fileStem + "_*"))
-        old.deleteFile();
-
+    // Copy first, prune after. Once a preset has been saved, Studio points its
+    // slots at the copies in this folder, and the old order - wipe the
+    // preset's files, then copy - deleted the very files it was about to copy
+    // from. Saving a preset a second time failed every time with "Could not
+    // copy", which is what "I can't save my own presets" turned out to be.
+    juce::Array<juce::File> keep;
     for (const auto& s : slots)
     {
         if (! s.file.existsAsFile() || s.key < 0 || s.key > 11) continue;
         const auto ext = s.file.getFileExtension().trimCharactersAtStart (".");
         const auto dest = dir.getChildFile (fileStem + "_" + keynames::display[s.key] + "." + ext);
+        keep.add (dest);
+        if (s.file == dest)
+            continue;                       // already in place from an earlier save
         if (! s.file.copyFileTo (dest))
-            return juce::Result::fail ("Could not copy " + s.file.getFileName());
+            return juce::Result::fail ("Could not copy " + s.file.getFileName()
+                                       + " into " + dir.getFullPathName());
     }
+
+    // Now anything of this preset's that was not just written is stale - a
+    // key the person removed, or an old format of the same key - and goes.
+    for (auto& old : dir.findChildFiles (juce::File::findFiles, false, fileStem + "_*"))
+        if (! keep.contains (old))
+            old.deleteFile();
 
     // Update (or add) the group in memory so the manifest write sees it.
     bool found = false;
