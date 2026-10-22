@@ -142,14 +142,14 @@ inline juce::Result writePack (const juce::File& dest, const Meta& metaIn,
     meta.name = detail::sanitise (meta.name);
     meta.maker = detail::sanitise (meta.maker);
     if (meta.name.isEmpty())
-        return juce::Result::fail ("Give the preset a name before sharing it.");
+        return juce::Result::fail ("Enter a preset name.");
 
     bool present[12] {};
     int count = 0;
     for (int i = 0; i < 12; ++i)
         if (keys[i].existsAsFile()) { present[i] = true; ++count; }
     if (count == 0)
-        return juce::Result::fail ("This preset has no sounds in it yet.");
+        return juce::Result::fail ("The preset has no sounds.");
 
     // Transcoding goes to a scratch folder that is removed whatever happens,
     // including on the failure paths below.
@@ -225,11 +225,11 @@ inline juce::Result peekPack (const juce::File& src, Contents& out)
     const auto parsed = juce::JSON::parse (stream->readEntireStreamAsString());
     auto* obj = parsed.getDynamicObject();
     if (obj == nullptr)
-        return juce::Result::fail ("The preset details are damaged.");
+        return juce::Result::fail ("The preset file is damaged.");
 
     const int version = (int) obj->getProperty ("format");
     if (version > formatVersion)
-        return juce::Result::fail ("This preset was made by a newer version of Nebula Tide.");
+        return juce::Result::fail ("Made with a newer version of Nebula Tide.");
 
     out = {};
     // DynamicObject::getProperty takes no default; an absent property
@@ -262,7 +262,7 @@ inline juce::Result peekPack (const juce::File& src, Contents& out)
                    && zip.getIndexOfFileName ("aux/tex_" + out.meta.texName) >= 0;
 
     if (out.numKeys == 0)
-        return juce::Result::fail ("The preset has no sounds in it.");
+        return juce::Result::fail ("The preset has no sounds.");
 
     return juce::Result::ok();
 }
@@ -296,7 +296,7 @@ inline juce::Result readPack (const juce::File& src, const juce::File& destDir,
         const int index = zip.getIndexOfFileName (entry);
         std::unique_ptr<juce::InputStream> in (zip.createStreamForEntry (index));
         if (in == nullptr)
-            return juce::Result::fail ("Could not read " + entry + " out of the preset.");
+            return juce::Result::fail ("Could not read " + entry + ".");
 
         const auto dest = destDir.getChildFile (stem + "_" + keyNames[i] + ".flac");
         dest.deleteFile();

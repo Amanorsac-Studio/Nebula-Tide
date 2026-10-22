@@ -12,10 +12,13 @@ static juce::File productDataDir();
 
 //==============================================================================
 void PadVoice::render (juce::AudioBuffer<float>& out, int numSamples,
-                       double deviceSampleRate, float fadePerSample)
+                       double deviceSampleRate, float fadePerSample, float layerGain)
 {
     if (! active || buffer.getNumSamples() == 0)
         return;
+
+    if (rate > 0.0f)
+        fadePerSample = rate;
 
     const double ratio = sourceSampleRate / deviceSampleRate;
     const int srcLen = buffer.getNumSamples();
@@ -48,7 +51,7 @@ void PadVoice::render (juce::AudioBuffer<float>& out, int numSamples,
             float sample = readInterp (src, srcLen, position);
             if (inXf)
                 sample = sample * gOut + readInterp (src, srcLen, headPos) * gIn;
-            out.addSample (ch, i, sample * gain);
+            out.addSample (ch, i, sample * gain * layerGain);
         }
 
         position += ratio;
@@ -345,6 +348,9 @@ NebulaTideProcessor::NebulaTideProcessor()
       apvts (*this, nullptr, "params", createLayout())
 {
     formatManager.registerBasicFormats();
+    // Slots 0-1 carry the main preset, 2-3 the blended second.
+    for (int i = 0; i < maxVoices; ++i)
+        voices[i].layer = i / 2;
     scanPresets();
     applyDefaultBindings();
     // in a DAW, piano-roll notes should gate the pad like a sampler does;
@@ -364,6 +370,7 @@ static const char* paramIdForAction (int a)
     if (a >= 0 && a < 6) return midiParamIds[a];
     if (a == 34)         return "shim";
     if (a == 35)         return "shimbloom";
+    if (a == 38)         return "blend";
     return nullptr;
 }
 
@@ -379,7 +386,8 @@ const char* NebulaTideProcessor::midiActionName (int action)
         "Select Preset 1", "Select Preset 2", "Select Preset 3", "Select Preset 4",
         "Select Preset 5", "Select Preset 6", "Select Preset 7", "Select Preset 8",
         "Shimmer", "Shimmer Bloom",
-        "FX Volume", "Texture Volume"
+        "FX Volume", "Texture Volume",
+        "Blend", "Setlist Next", "Setlist Back"
     };
     return (action >= 0 && action < numMidiActions) ? names[action] : "";
 }
@@ -396,6 +404,10 @@ void NebulaTideProcessor::applyDefaultBindings()
     binding[8].store (note (28));  // E1  stop all
     binding[11].store (note (26)); // D1  next fx
     binding[12].store (note (27)); // D#1 next texture
+    // Setlist stepping on CC 80 and 81, the general-purpose buttons most
+    // footswitches offer. Not the sustain pedal: the app drops that on purpose.
+    binding[39].store (cc (80));   // setlist next
+    binding[40].store (cc (81));   // setlist back
 }
 
 juce::String NebulaTideProcessor::bindingText (int action) const
@@ -426,6 +438,8 @@ void NebulaTideProcessor::runMidiCommand (int action)
             if (currentPad.load() >= 0) stopAll();
             else if (! presets.isEmpty()) selectPad (juce::jlimit (0, presets.size() - 1, lastPad.load()));
             break;
+        case 39: if (onSetlistStep) onSetlistStep (1);  break;
+        case 40: if (onSetlistStep) onSetlistStep (-1); break;
         default:
             if (action >= 14 && action <= 25)      // musical keys
                 keyCommand (action - 14);
@@ -460,6 +474,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout NebulaTideProcessor::createL
     layout.add (std::make_unique<juce::AudioParameterChoice> (
         "shimpitch", "Shimmer Pitch",
         juce::StringArray { "Octave", "Fifth", "Octave + Fifth", "High", "Sub + Octave" }, 0));
+
+    // ── 2.1: a second preset blended under the first. Defaults leave a 2.0
+    // session as it was.
+    layout.add (std::make_unique<P> ("blend", "Blend", 0.0f, 1.0f, 0.35f));
     return layout;
 }
 
@@ -809,14 +827,35 @@ juce::AudioFormatReader* NebulaTideProcessor::createReaderFor (const AuxSound& s
     return nullptr;
 }
 
-void NebulaTideProcessor::startSource (const PresetSource& src)
+float NebulaTideProcessor::fadeSecondsFor (const char* paramId) const
+{
+    if (auto* p = apvts.getRawParameterValue (paramId))
+        return juce::jmax (0.01f, p->load());
+    return 4.0f;
+}
+
+void NebulaTideProcessor::fadeOutLayer (int layer, float seconds)
+{
+    const juce::SpinLock::ScopedLockType sl (voiceLock);
+    const float rate = 1.0f / (float) juce::jmax (1.0, (double) seconds * deviceSampleRate);
+    for (auto& v : voices)
+        if (v.layer == layer) { v.targetGain = 0.0f; v.rate = rate; }
+}
+
+void NebulaTideProcessor::startSource (const PresetSource& src, int layer, float seconds)
 {
     // Decode on the worker thread: the current sound keeps playing untouched,
     // and the crossfade begins the moment the new buffer is ready.
-    const int gen = padLoadGen.fetch_add (1) + 1;
+    // Each layer has its own generation counter, so starting the second
+    // preset does not cancel a load of the first that is still in flight.
+    layer = juce::jlimit (0, 1, layer);
+    auto& genCounter = (layer == 0) ? padLoadGen : blendLoadGen;
+    const int gen = genCounter.fetch_add (1) + 1;
     const PresetSource source = src;
+    if (seconds < 0.0f) seconds = fadeSecondsFor ("fade");
+    const float rate = 1.0f / (float) juce::jmax (1.0, (double) seconds * deviceSampleRate);
 
-    auto job = [this, source, gen]
+    auto job = [this, source, gen, layer, rate, &genCounter]
     {
         std::unique_ptr<juce::AudioFormatReader> reader (createReaderFor (source));
         if (reader == nullptr)
@@ -825,7 +864,7 @@ void NebulaTideProcessor::startSource (const PresetSource& src)
         juce::AudioBuffer<float> loaded ((int) reader->numChannels, (int) reader->lengthInSamples);
         reader->read (&loaded, 0, (int) reader->lengthInSamples, 0, true, true);
 
-        if (gen != padLoadGen.load())   // user already clicked something newer
+        if (gen != genCounter.load())   // user already clicked something newer
             return;
 
         const juce::SpinLock::ScopedLockType sl (voiceLock);
@@ -843,19 +882,22 @@ void NebulaTideProcessor::startSource (const PresetSource& src)
                 elapsedSeconds = v.sourceSampleRate > 0.0 ? v.position / v.sourceSampleRate : 0.0;
             }
 
+        // Only this layer's voices fade: the other preset keeps playing.
         for (auto& v : voices)
-            v.targetGain = 0.0f;
+            if (v.layer == layer) { v.targetGain = 0.0f; v.rate = rate; }
 
-        // Take the quietest voice. Round-robin would overwrite whichever came
-        // next even if it was still at full level, cutting it dead mid-fade —
-        // audible as a jump whenever chords moved faster than the crossfade.
-        int slot = 0;
-        for (int i = 1; i < maxVoices; ++i)
-            if (voices[i].gain < voices[slot].gain)
-                slot = i;
+        // Take the quieter of the layer's two slots. Round-robin would
+        // overwrite whichever came next even if it was still at full level,
+        // cutting it dead mid-fade — audible as a jump whenever chords moved
+        // faster than the crossfade.
+        const int first = layer * 2;
+        int slot = first;
+        if (voices[first + 1].gain < voices[first].gain)
+            slot = first + 1;
 
         auto& v = voices[slot];
-        nextVoice = (slot + 1) % maxVoices;
+        v.layer = layer;
+        v.rate = rate;
         v.buffer = std::move (loaded);
         v.sourceSampleRate = reader->sampleRate;
 
@@ -887,10 +929,18 @@ void NebulaTideProcessor::selectPad (int index)
         return;
 
     pendingRestorePad.store (-1);
-    startSource (g.keys[key]);
+    startSource (g.keys[key], 0);
     currentPad.store (index);
     currentKey.store (key);
     lastPad.store (index);
+
+    // The blended second preset follows into the same key, or sits out of
+    // any key it does not have.
+    const int b = blendPad.load();
+    if (b >= 0 && b < presets.size() && b != index && presets.getReference (b).hasKey (key))
+        startSource (presets.getReference (b).keys[key], 1);
+    else
+        fadeOutLayer (1, fadeSecondsFor ("fade"));
 
     // apply the preset's authored reverb defaults (from Nebula Forge)
     if (g.hasReverbDefaults)
@@ -947,8 +997,60 @@ void NebulaTideProcessor::selectKey (int keyIndex)
     if (! g.hasKey (keyIndex))
         return;                           // this pad has no variant in that key
 
-    startSource (g.keys[keyIndex]);
+    startSource (g.keys[keyIndex], 0);
     currentKey.store (keyIndex);
+
+    // The blended second preset moves with it, or sits out of a key it
+    // does not have.
+    const int b = blendPad.load();
+    if (b >= 0 && b < presets.size() && b != pad && presets.getReference (b).hasKey (keyIndex))
+        startSource (presets.getReference (b).keys[keyIndex], 1);
+    else
+        fadeOutLayer (1, fadeSecondsFor ("fade"));
+}
+
+void NebulaTideProcessor::setBlendPad (int index)
+{
+    if (index >= presets.size() || index == currentPad.load())
+        index = -1;
+    blendPad.store (index);
+
+    const int pad = currentPad.load();
+    if (pad < 0) return;                  // nothing playing: it starts with the pad
+
+    const int key = currentKey.load();
+    if (index >= 0 && presets.getReference (index).hasKey (key))
+        startSource (presets.getReference (index).keys[key], 1);
+    else
+        fadeOutLayer (1, fadeSecondsFor ("fade"));
+}
+
+void NebulaTideProcessor::applySong (const setlist::Song& s, bool play)
+{
+    auto indexOf = [this] (const juce::String& name)
+    {
+        for (int i = 0; i < presets.size(); ++i)
+            if (presets.getReference (i).name.equalsIgnoreCase (name)) return i;
+        return -1;
+    };
+    auto set = [this] (const char* id, float v)
+    {
+        if (auto* prm = apvts.getParameter (id))
+            prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+    };
+
+    set ("blend", s.blend);
+
+    const int a = indexOf (s.presetA);
+    const int b = s.presetB.isNotEmpty() ? indexOf (s.presetB) : -1;
+    // Order matters: the blend pad is read by selectPad, which starts both.
+    blendPad.store (b >= 0 && b != a ? b : -1);
+    currentKey.store (juce::jlimit (0, 11, s.key));
+    if (a < 0) return;
+    if (play)
+        selectPad (a);
+    else
+        lastPad.store (a);   // armed: keyCommand() starts this pad in this key
 }
 
 void NebulaTideProcessor::triggerAux (int cat, int index)
@@ -1021,8 +1123,9 @@ void NebulaTideProcessor::toggleAux (int cat)
 void NebulaTideProcessor::stopAll()
 {
     const juce::SpinLock::ScopedLockType sl (voiceLock);
+    const float rate = 1.0f / (float) juce::jmax (1.0, (double) fadeSecondsFor ("fade") * deviceSampleRate);
     for (auto& v : voices)
-        v.targetGain = 0.0f;
+        { v.targetGain = 0.0f; v.rate = rate; }
     // stopping the drone takes the fx/texture stars down with it
     // (they stay independent across preset/key changes, which never call this)
     for (auto& v : auxVoices)
@@ -1074,11 +1177,25 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         const auto m = meta.getMessage();
 
         // Anything from another keyboard is dropped before it can act, be
-        // learned, or gate the pad. The aux channel is exempt: that is the
-        // private route dragged MIDI clips are written to.
+        // learned, or gate the pad. Notes in the three zones answer on their
+        // zone's own channel when one is set, so a split keyboard can send
+        // keys on one channel and FX on another. The aux channel is exempt:
+        // that is the private route dragged MIDI clips are written to.
         const int ch = m.getChannel();
-        if (listen > 0 && ch > 0 && ch != listen && ch != auxMidiChannel)
-            continue;
+        if (ch > 0 && ch != auxMidiChannel)
+        {
+            int wanted = listen;
+            if (m.isNoteOnOrOff())
+            {
+                const int zone = zoneOf (m.getNoteNumber());
+                const int zoneCh = zone == 1 ? keysChannel.load()
+                                 : zone == 0 ? fxChannel.load()
+                                 : zone == 2 ? texChannel.load() : 0;
+                if (zoneCh > 0) wanted = zoneCh;
+            }
+            if (wanted > 0 && ch != wanted)
+                continue;
+        }
 
         const bool isCC = m.isController();
         const bool isNote = m.isNoteOn();
@@ -1259,11 +1376,18 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     const float fadeSeconds = apvts.getRawParameterValue ("fade")->load();
     const float fadePerSample = 1.0f / (float) juce::jmax (1.0, fadeSeconds * deviceSampleRate);
 
+    // Equal-power mix of the two presets. With no second preset the main one
+    // plays at full level whatever the blend knob says.
+    const float blend = blendPad.load() >= 0 ? apvts.getRawParameterValue ("blend")->load() : 0.0f;
+    const float gainA = std::cos (blend * juce::MathConstants<float>::halfPi);
+    const float gainB = std::sin (blend * juce::MathConstants<float>::halfPi);
+
     {
         const juce::SpinLock::ScopedTryLockType sl (voiceLock);
         if (sl.isLocked())
             for (auto& v : voices)
-                v.render (buffer, buffer.getNumSamples(), deviceSampleRate, fadePerSample);
+                v.render (buffer, buffer.getNumSamples(), deviceSampleRate, fadePerSample,
+                          v.layer == 0 ? gainA : gainB);
     }
 
     // ── reverb: category shapes the space, size/damp fine-tune it ──
@@ -1436,6 +1560,13 @@ void NebulaTideProcessor::getStateInformation (juce::MemoryBlock& dest)
     state.setProperty ("noteGate", noteGate.load(), nullptr);
     state.setProperty ("ignoreNotes", ignoreNotes.load(), nullptr);
     state.setProperty ("listenChannel", listenChannel.load(), nullptr);
+    state.setProperty ("keysChannel", keysChannel.load(), nullptr);
+    state.setProperty ("fxChannel", fxChannel.load(), nullptr);
+    state.setProperty ("texChannel", texChannel.load(), nullptr);
+    {
+        const int b = blendPad.load();
+        state.setProperty ("blendPreset", b >= 0 && b < presets.size() ? presets.getReference (b).name : juce::String(), nullptr);
+    }
     state.setProperty ("showKeyboard", showKeyboard.load(), nullptr);
     state.setProperty ("loopBlend", (double) gLoopBlendSeconds.load(), nullptr);
     for (int c = 0; c < 2; ++c)
@@ -1467,6 +1598,17 @@ void NebulaTideProcessor::setStateInformation (const void* data, int size)
         ignoreNotes.store ((bool) state.getProperty ("ignoreNotes"));
     if (state.hasProperty ("listenChannel"))
         listenChannel.store (juce::jlimit (0, 16, (int) state.getProperty ("listenChannel")));
+    keysChannel.store (juce::jlimit (0, 16, (int) state.getProperty ("keysChannel", 0)));
+    fxChannel.store   (juce::jlimit (0, 16, (int) state.getProperty ("fxChannel", 0)));
+    texChannel.store  (juce::jlimit (0, 16, (int) state.getProperty ("texChannel", 0)));
+    {
+        const auto bname = state.getProperty ("blendPreset", "").toString();
+        int b = -1;
+        if (bname.isNotEmpty())
+            for (int i = 0; i < presets.size(); ++i)
+                if (presets.getReference (i).name.equalsIgnoreCase (bname)) { b = i; break; }
+        blendPad.store (b);
+    }
     if (state.hasProperty ("showKeyboard"))
         showKeyboard.store ((bool) state.getProperty ("showKeyboard"));
     if (state.hasProperty ("loopBlend"))
@@ -1695,20 +1837,20 @@ juce::Result NebulaTideProcessor::saveUserPreset (const juce::String& rawName, j
     const auto name = sanitiseName (rawName);
     if (name.isEmpty())
         return juce::Result::fail (rawName.trim().isEmpty()
-                                     ? "Give the preset a name."
-                                     : "The name needs at least one letter or number (accents and symbols are dropped).");
+                                     ? "Enter a preset name."
+                                     : "The name must contain a letter or number.");
 
     // A user preset must not shadow one of ours: same name, two entries, and
     // no way to tell which is which in the list.
     for (const auto& g : presets)
         if (! g.isUser && g.name.equalsIgnoreCase (name))
-            return juce::Result::fail (name + " is a built-in preset. Choose another name.");
+            return juce::Result::fail ("\"" + name + "\" is a built-in preset name.");
 
     bool any = false;
     for (const auto& s : slots)
         if (s.file.existsAsFile()) { any = true; break; }
     if (! any)
-        return juce::Result::fail ("Add at least one key before saving.");
+        return juce::Result::fail ("Add at least one key.");
 
     const auto dir = userContentDir();
     if (! dir.createDirectory())
@@ -1802,7 +1944,7 @@ juce::Result NebulaTideProcessor::deleteUserPreset (const juce::String& name)
             }
         writeUserManifest();
         return removedGhost ? juce::Result::ok()
-                            : juce::Result::fail ("Could not find " + name + " to delete.");
+                            : juce::Result::fail ("Preset \"" + name + "\" not found.");
     }
 
     // Failures were ignored here, which is what made a delete look like it had
@@ -1827,7 +1969,7 @@ juce::Result NebulaTideProcessor::deleteUserPreset (const juce::String& name)
 juce::Result NebulaTideProcessor::importAuxSound (int cat, const juce::File& source)
 {
     if (! source.existsAsFile())
-        return juce::Result::fail ("That file no longer exists.");
+        return juce::Result::fail ("File not found.");
 
     const auto sub = userContentDir().getChildFile (cat == 0 ? "fx" : "textures");
     if (! sub.createDirectory())

@@ -13,6 +13,7 @@
 #include "../../src/Shimmer.h"
 #include "../../src/UserContent.h"
 #include "../../src/License/LicenseClient.h"
+#include "../../src/Setlist.h"
 
 static int failures = 0;
 
@@ -850,6 +851,46 @@ static void testDeleteMatching()
 //==============================================================================
 // Importing a folder guesses each stem's key from its name. A wrong guess puts
 // a pad in the wrong key without anyone noticing, so the guessing is pinned.
+//==============================================================================
+// A setlist is what a player trusts on stage, so what goes to disk must come
+// back exactly, and anything damaged in the file must land in range.
+static void testSetlists()
+{
+    std::cout << "\n-- setlists --" << std::endl;
+
+    setlist::Setlist l;
+    l.name = "Sunday 9 AM";
+    setlist::Song a; a.title = "Way Maker"; a.presetA = "Aurora Veil"; a.presetB = "Deep Current";
+    a.blend = 0.35f; a.key = 10;
+    setlist::Song b; b.title = "Goodness of God"; b.presetA = "Still Waters"; b.key = 8;
+    l.songs.add (a); l.songs.add (b);
+
+    const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("nt-setlist-test.json");
+    file.deleteFile();
+    juce::Array<setlist::Setlist> lists;
+    lists.add (l);
+    check (setlist::save (file, lists), "a setlist saves");
+
+    const auto back = setlist::load (file);
+    check (back.size() == 1 && back[0].name == "Sunday 9 AM", "and loads under its name");
+    check (back[0].songs.size() == 2, "with both songs");
+    const auto& ra = back[0].songs[0];
+    check (ra.title == "Way Maker" && ra.presetA == "Aurora Veil" && ra.presetB == "Deep Current",
+           "a song keeps its presets");
+    check (ra.key == 10 && std::abs (ra.blend - 0.35f) < 0.001f, "and its key and blend");
+    check (back[0].songs[1].presetB.isEmpty(), "a song with no blend stays plain");
+
+    // out-of-range numbers in a hand-edited file are pulled back in
+    file.replaceWithText (R"([{"name":"X","songs":[{"title":"t","presetA":"p","key":40,"blend":7}]}])");
+    const auto fixed = setlist::load (file);
+    check (fixed.size() == 1 && fixed[0].songs.size() == 1, "a hand-edited file still loads");
+    const auto& s = fixed[0].songs[0];
+    check (s.key == 11 && s.blend <= 1.0f, "with every value clamped into range");
+
+    check (setlist::load (juce::File()).isEmpty(), "a missing file is an empty list, not a failure");
+    file.deleteFile();
+}
+
 static void testFolderMatch()
 {
     std::cout << "\n-- matching a folder of stems to keys --" << std::endl;
@@ -1077,6 +1118,7 @@ int main()
     testPresetSharing();
     testDeleteMatching();
     testFolderMatch();
+    testSetlists();
     std::cout << "\n" << (failures == 0 ? "ALL PASSED" : juce::String (failures) + " FAILED").toStdString()
               << std::endl;
     return failures == 0 ? 0 : 1;

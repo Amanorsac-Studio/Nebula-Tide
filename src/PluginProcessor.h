@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "Setlist.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include "NtLibrary.h"
@@ -32,8 +33,18 @@ struct PadVoice
     float  targetGain = 0.0f;       // where the crossfade is heading
     bool   active = false;
 
+    // Which preset this voice belongs to when two are blended: 0 is the main
+    // preset, 1 the second. Each layer owns two voice slots, so a key change
+    // can crossfade both presets at once.
+    int    layer = 0;
+    // How fast this voice's own fade runs, per sample, fixed when the voice
+    // is started or told to fade out, so changing the crossfade knob mid-fade
+    // does not jerk a fade already under way. 0 falls back to the crossfade
+    // rate passed to render().
+    float  rate = 0.0f;
+
     void render (juce::AudioBuffer<float>& out, int numSamples,
-                 double deviceSampleRate, float fadePerSample);
+                 double deviceSampleRate, float fadePerSample, float layerGain = 1.0f);
 };
 
 // A single audio source: either a file on disk or an embedded binary resource.
@@ -183,6 +194,19 @@ public:
     int  getCurrentKey() const      { return currentKey.load(); }
     void selectPad (int index);         // crossfades into the chosen pad (current key)
     void selectKey (int keyIndex);      // crossfades current pad into a new key
+
+    // ── Blend: a second preset under the same keys ───────────────────
+    // The "blend" parameter sets how much of it is heard. Keys the second
+    // preset does not have play the main preset on its own.
+    int  getBlendPadIndex() const { return blendPad.load(); }
+    void setBlendPad (int index);       // -1 removes it
+
+    // ── Setlist ──────────────────────────────────────────────────────
+    // A footswitch or button steps the set; the editor owns the list and
+    // hears about steps here, on the message thread.
+    std::function<void (int direction)> onSetlistStep;
+    // play = false only arms the song: the pad starts on the next key or tap.
+    void applySong (const setlist::Song&, bool play = true);
     void stopAll();
 
     // performance input (MIDI notes / computer keyboard): play this pitch class —
@@ -210,7 +234,12 @@ public:
     //                 rest of the rig plays on. The aux channel is never
     //                 filtered out, or dragged MIDI clips would stop working.
     std::atomic<bool> ignoreNotes { false };
-    std::atomic<int>  listenChannel { 0 };
+    std::atomic<int>  listenChannel { 0 };   // learned controls and everything not below
+
+    // One keyboard split three ways: each zone can answer on its own channel,
+    // so the lower octave on channel 2 fires FX while the middle on channel 1
+    // changes keys, with nothing crossing over. 0 follows listenChannel.
+    std::atomic<int>  keysChannel { 0 }, fxChannel { 0 }, texChannel { 0 };
 
     // ── Key zones (Kontakt-style keyboard layout) ──
     //   FX       C2..B2  (36..47)  one note per FX sound
@@ -256,9 +285,10 @@ public:
     // ── MIDI mapping + learn ─────────────────────────────────────────
     // Actions 0-5 are continuous (parameters), 6-12 are core commands,
     // 13 = pad play/stop, 14-25 = keys C..B, 26-33 = select preset 1..8,
-    // 34-35 = shimmer (v2), 36-37 = FX and texture volume. New actions are
-    // appended so saved v1 maps still load.
-    enum { numMidiActions = 38 };
+    // 34-35 = shimmer (v2), 36-37 = FX and texture volume, 38 = blend,
+    // 39-40 = setlist next / back. New actions are appended so saved v1 maps
+    // still load.
+    enum { numMidiActions = 41 };
     static const char* midiActionName (int action);
     juce::String bindingText (int action) const;   // "CC 7", "Note C1", "—"
     void startLearn (int action)   { learnTarget.store (action); }
@@ -277,7 +307,10 @@ private:
     void applyManifest();
     void scanUserContent();
     void writeUserManifest();
-    void startSource (const PresetSource&);
+    // layer 0 is the main preset, 1 the blended second. seconds < 0 means the
+    // crossfade setting.
+    void startSource (const PresetSource&, int layer = 0, float seconds = -1.0f);
+    float fadeSecondsFor (const char* paramId) const;
     juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
     juce::AudioFormatManager formatManager;
@@ -289,12 +322,16 @@ private:
     juce::AudioFormatReader* createReaderFor (const AuxSound&);
     static juce::Array<juce::File> findLibraryFiles();
 
-    static constexpr int maxVoices = 2;
+    // Two slots per layer: the main preset and, when one is blended in, the
+    // second. A key change crossfades inside each layer.
+    static constexpr int maxVoices = 4;
     PadVoice voices[maxVoices];
     int nextVoice = 0;
     std::atomic<int> currentPad { -1 };
     std::atomic<int> currentKey { 0 };
     std::atomic<int> lastPad { 0 };     // last selected pad, for MIDI-started playback
+    std::atomic<int> blendPad { -1 };   // the second preset, or -1 for none
+    void fadeOutLayer (int layer, float seconds);   // takes voiceLock
 
     juce::Array<AuxSound> fxSounds, texSounds;
     AuxVoice auxVoices[2];
@@ -310,7 +347,7 @@ private:
     // Audio decodes happen on this worker so the UI never freezes; generation
     // counters discard stale loads when the user clicks faster than disk reads.
     juce::ThreadPool loadPool { 1 };
-    std::atomic<int> padLoadGen { 0 }, auxLoadGen[2] { { 0 }, { 0 } };
+    std::atomic<int> padLoadGen { 0 }, blendLoadGen { 0 }, auxLoadGen[2] { { 0 }, { 0 } };
     std::atomic<bool> offlineMode { false };     // host is bouncing: work synchronously
     std::atomic<int> pendingRestorePad { -1 };   // state restore for offline instances
 

@@ -43,8 +43,8 @@ public:
         title.setJustificationType (juce::Justification::centred);
         addAndMakeVisible (title);
 
-        blurb.setText ("Enter the license key from your purchase.\n"
-                       "You can find it at amanorsac.studio under My Apps.",
+        blurb.setText ("Enter your license key.\n"
+                       "Keys are listed at amanorsac.studio under My Apps.",
                        juce::dontSendNotification);
         blurb.setFont (ui::bodyFont (13.0f));
         blurb.setColour (juce::Label::textColourId, colours::textDim);
@@ -132,7 +132,7 @@ private:
         if (key.isEmpty()) { say ("Enter your license key.", true); return; }
 
         activateBtn.setEnabled (false);
-        say ("Checking...", false);
+        say ("Verifying", false);
 
         license.activate (key, [this] (amanorsacstudio::LicenseResult r)
         {

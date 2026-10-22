@@ -32,31 +32,16 @@ namespace ui
     void drawBloom (juce::Graphics& g, juce::Point<float> c, float radius,
                     juce::Colour colour, float intensity)
     {
-        static std::map<juce::uint32, juce::Image> cache;
-        const auto key = colour.withAlpha (1.0f).getARGB();
-        auto it = cache.find (key);
-        if (it == cache.end())
-        {
-            if (cache.size() > 48) cache.clear();
-            const int n = 192;
-            juce::Image img (juce::Image::ARGB, n, n, true);
-            {
-                juce::Image::BitmapData bd (img, juce::Image::BitmapData::writeOnly);
-                const float half = n * 0.5f;
-                for (int y = 0; y < n; ++y)
-                    for (int x = 0; x < n; ++x)
-                    {
-                        const float dx = (x + 0.5f - half) / half, dy = (y + 0.5f - half) / half;
-                        const float d2 = dx * dx + dy * dy;
-                        const float a = d2 >= 1.0f ? 0.0f : std::exp (-d2 * 4.5f) * (1.0f - d2);   // gaussian, zero at edge
-                        bd.setPixelColour (x, y, colour.withAlpha (a));
-                    }
-            }
-            it = cache.emplace (key, img).first;
-        }
-        g.setOpacity (juce::jlimit (0.0f, 1.0f, intensity));
-        g.drawImage (it->second, juce::Rectangle<float> (c.x - radius, c.y - radius, radius * 2.0f, radius * 2.0f));
-        g.setOpacity (1.0f);
+        // A radial gradient rather than a cached bitmap: the bitmap's
+        // transparent corners drew as a faint square box under OpenGL.
+        if (radius <= 0.5f) return;
+        const float a = juce::jlimit (0.0f, 1.0f, intensity);
+        juce::ColourGradient grad (colour.withAlpha (a), c.x, c.y,
+                                   colour.withAlpha (0.0f), c.x + radius, c.y, true);
+        grad.addColour (0.25, colour.withAlpha (a * 0.55f));
+        grad.addColour (0.55, colour.withAlpha (a * 0.16f));
+        g.setGradientFill (grad);
+        g.fillEllipse (c.x - radius, c.y - radius, radius * 2.0f, radius * 2.0f);
     }
 
     static juce::String pickTypeface (std::initializer_list<const char*> prefs)
@@ -155,6 +140,48 @@ void NebulaBackground::paint (juce::Graphics& g)
 //==============================================================================
 NebulaLookAndFeel::NebulaLookAndFeel()
 {
+    // Every stock control - menus, lists, text boxes, drop-downs, ticks,
+    // scrollbars, dialogs - takes the same deep-sea palette as the rest of
+    // the window, so nothing JUCE draws for us looks borrowed.
+    const auto deep  = juce::Colour (0xff031420);
+    const auto panel = juce::Colour (0xff04182a);
+    const auto line  = colours::seaBright.withAlpha (0.22f);
+
+    setColour (juce::PopupMenu::backgroundColourId, deep);
+    setColour (juce::PopupMenu::textColourId, colours::foam);
+    setColour (juce::PopupMenu::headerTextColourId, colours::textDim);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, colours::sea.withAlpha (0.35f));
+    setColour (juce::PopupMenu::highlightedTextColourId, colours::foam);
+
+    setColour (juce::ComboBox::backgroundColourId, panel);
+    setColour (juce::ComboBox::outlineColourId, line);
+    setColour (juce::ComboBox::textColourId, colours::foam);
+    setColour (juce::ComboBox::arrowColourId, colours::textDim);
+    setColour (juce::ComboBox::focusedOutlineColourId, colours::seaBright.withAlpha (0.6f));
+
+    setColour (juce::TextEditor::backgroundColourId, panel);
+    setColour (juce::TextEditor::outlineColourId, line);
+    setColour (juce::TextEditor::focusedOutlineColourId, colours::seaBright.withAlpha (0.6f));
+    setColour (juce::TextEditor::textColourId, colours::foam);
+    setColour (juce::TextEditor::highlightColourId, colours::sea.withAlpha (0.4f));
+    setColour (juce::CaretComponent::caretColourId, colours::seaBright);
+
+    setColour (juce::ToggleButton::textColourId, colours::foam);
+    setColour (juce::ToggleButton::tickColourId, colours::seaBright);
+    setColour (juce::ToggleButton::tickDisabledColourId, colours::textDim.withAlpha (0.5f));
+
+    setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
+    setColour (juce::ListBox::outlineColourId, juce::Colours::transparentBlack);
+    setColour (juce::ScrollBar::thumbColourId, colours::sea.withAlpha (0.5f));
+    setColour (juce::ScrollBar::trackColourId, juce::Colours::transparentBlack);
+
+    setColour (juce::AlertWindow::backgroundColourId, deep);
+    setColour (juce::AlertWindow::textColourId, colours::foam);
+    setColour (juce::AlertWindow::outlineColourId, line);
+    setColour (juce::TooltipWindow::backgroundColourId, panel);
+    setColour (juce::TooltipWindow::textColourId, colours::foam);
+    setColour (juce::TooltipWindow::outlineColourId, line);
+
     setColour (juce::Slider::textBoxTextColourId, colours::foam);
     setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     setColour (juce::Label::textColourId, colours::textDim);
@@ -172,7 +199,8 @@ void NebulaLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w
     const float angle = startAngle + pos * (endAngle - startAngle);
 
     // outer bloom — the drama
-    ui::drawBloom (g, centre, radius * 2.1f, colours::seaBright, 0.45f);
+    // kept inside the component, or the clip edge shows as a square
+    ui::drawBloom (g, centre, juce::jmin (w, h) * 0.5f, colours::seaBright, 0.5f);
 
     // background track arc
     juce::Path track;
@@ -251,7 +279,9 @@ void PadButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
     {
         const float breathe = 0.5f + 0.5f * std::sin (glowPhase);
         // glow bleeds out past the edges like real light; the outline re-draws on top
-        ui::drawBloom (g, b.getCentre(), b.getWidth() * (0.78f + breathe * 0.08f), tint, 0.45f + breathe * 0.25f);
+        // kept inside the component, or the clip edge shows as a square
+        const float glowR = juce::jmin ((float) getWidth(), (float) getHeight()) * 0.5f;
+        ui::drawBloom (g, b.getCentre(), glowR, tint, 0.55f + breathe * 0.25f);
         g.setGradientFill (juce::ColourGradient (top, b.getX(), b.getY(), bottom, b.getX(), b.getBottom(), false));
         g.fillRoundedRectangle (b, corner);
         g.setColour (tint.withAlpha (0.45f + breathe * 0.35f));
@@ -263,9 +293,30 @@ void PadButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
         g.drawRoundedRectangle (b, corner, 1.2f);
     }
 
+    // The blended preset's colour comes in from one corner, and its name
+    // sits under the pad's own, so a blend reads as one at a glance.
+    if (hasBlend)
+    {
+        g.saveState();
+        juce::Path clip; clip.addRoundedRectangle (b, corner);
+        g.reduceClipRegion (clip);
+        ui::drawBloom (g, { b.getRight() - b.getWidth() * 0.2f, b.getBottom() - b.getHeight() * 0.2f },
+                       b.getWidth() * 0.6f, blendTint, isActivePad ? 0.55f : 0.3f);
+        g.restoreState();
+        g.setColour (blendTint.withAlpha (0.55f));
+        g.drawRoundedRectangle (b, corner, 1.2f);
+    }
+
     g.setColour (colours::foam);
     g.setFont (juce::Font (juce::FontOptions (13.0f)).withExtraKerningFactor (0.08f));
-    g.drawFittedText (getButtonText(), getLocalBounds().reduced (8), juce::Justification::centred, 3);
+    g.drawFittedText (getButtonText(), getLocalBounds().reduced (8).withTrimmedBottom (hasBlend ? 24 : 0),
+                      juce::Justification::centred, 3);
+    if (hasBlend)
+    {
+        g.setColour (blendTint.brighter (0.3f));
+        g.setFont (ui::labelFont (9.5f));
+        g.drawText ("+ " + blendName, getLocalBounds().removeFromBottom (30).reduced (8, 6), juce::Justification::centred);
+    }
 }
 
 //==============================================================================
@@ -344,6 +395,16 @@ void KeyPlanets::paint (juce::Graphics& g)
         g.drawText (keynames::display[i],
                     juce::Rectangle<float> (c.x - 20, c.y + r + 2, 40, 14),
                     juce::Justification::centred);
+
+        // A blended second preset that lacks this key: a small A says the
+        // main preset plays here on its own.
+        const int b = processor.getBlendPadIndex();
+        if (available && havePad && b >= 0 && b < presets.size() && ! presets[b].hasKey (i))
+        {
+            g.setColour (colours::textDim);
+            g.setFont (ui::labelFont (9.0f));
+            g.drawText ("A", juce::Rectangle<float> (c.x - 10, c.y - r - 14, 20, 12), juce::Justification::centred);
+        }
     }
 }
 
@@ -519,8 +580,6 @@ NebulaTideEditor::NebulaTideEditor (NebulaTideProcessor& p)
 #endif
     addAndMakeVisible (background);
     addAndMakeVisible (keyPlanets);
-    addChildComponent (zoneKeyboard);            // hidden by default; KEYS button toggles
-    zoneKeyboard.setVisible (processor.showKeyboard.load());
     updateBtn.setColour (juce::TextButton::textColourOffId, colours::seaBright);
     updateBtn.onClick = [this]
     {
@@ -535,15 +594,6 @@ NebulaTideEditor::NebulaTideEditor (NebulaTideProcessor& p)
    #endif
 
     showMainViewIfLicensed();
-    keysBtn.setColour (juce::TextButton::textColourOffId, colours::textDim);
-    keysBtn.onClick = [this]
-    {
-        const bool show = ! zoneKeyboard.isVisible();
-        zoneKeyboard.setVisible (show);
-        processor.showKeyboard.store (show);
-        resized();
-    };
-    addAndMakeVisible (keysBtn);
     addAndMakeVisible (fxStar);
     addAndMakeVisible (texStar);
 
@@ -641,6 +691,59 @@ NebulaTideEditor::NebulaTideEditor (NebulaTideProcessor& p)
     addAndMakeVisible (studioBtn);
     addChildComponent (settingsPanel);   // hidden until toggled
 
+    // ── 2.1: setlists and the live screen ──
+    setlistPanel = std::make_unique<SetlistPanel> (processor, [this] { liveStateChanged(); });
+    addChildComponent (*setlistPanel);
+    liveView = std::make_unique<LiveView> (processor, *setlistPanel);
+    addChildComponent (*liveView);
+    setlistBtn.setColour (juce::TextButton::textColourOffId, colours::textDim);
+    setlistSeen = firstrun::get ("setlistOpened");
+    setlistBtn.onClick = [this]
+    {
+        setlistPanel->setVisible (! setlistPanel->isVisible());
+        if (! setlistSeen) { setlistSeen = true; firstrun::set ("setlistOpened", true); repaint(); }
+    };
+    addAndMakeVisible (setlistBtn);
+    settingsPanel.onShowTour = [this] { startTour(); };
+    setChip.setFont (ui::labelFont (10.0f));
+    setChip.setColour (juce::Label::textColourId, colours::seaBright);
+    setChip.setJustificationType (juce::Justification::centred);
+    addChildComponent (setChip);
+    // A footswitch step arrives on the audio thread's dispatch; the panel
+    // moves the set and the live screen follows.
+    processor.onSetlistStep = [safe = juce::Component::SafePointer<NebulaTideEditor> (this)] (int dir)
+    {
+        auto go = [safe, dir]
+        {
+            if (safe != nullptr && safe->setlistPanel->isLive())
+            {
+                safe->setlistPanel->step (dir);
+                safe->liveView->flash();
+            }
+        };
+        // Bouncing offline, commands run straight on the audio thread; the
+        // UI must still only ever be touched from the message thread.
+        if (juce::MessageManager::getInstance()->isThisTheMessageThread()) go();
+        else juce::MessageManager::callAsync (go);
+    };
+
+    // ── 2.1: a second preset under the pad ──
+    blendBtn.setColour (juce::TextButton::textColourOffId, colours::textDim);
+    blendBtn.onClick = [this] { chooseBlendPreset(); };
+    addChildComponent (blendBtn);
+    blendSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    blendSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 40, 18);
+    blendSlider.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + "%"; };
+    blendAtt = std::make_unique<Attachment> (processor.apvts, "blend", blendSlider);
+    addChildComponent (blendSlider);
+    blendClearBtn.setColour (juce::TextButton::textColourOffId, colours::textDim);
+    blendClearBtn.onClick = [this] { processor.setBlendPad (-1); };
+    addChildComponent (blendClearBtn);
+
+    // Clicking anywhere else in the window closes an open panel. The
+    // listener hears every click in the window, including on children.
+    addMouseListener (this, true);
+
     // one settings entry point: fold the standalone's stock "Options" button
     // into our panel — device selection lives under AUDIO / MIDI DEVICES...
     if (juce::JUCEApplicationBase::isStandaloneApp())
@@ -698,6 +801,7 @@ NebulaTideEditor::NebulaTideEditor (NebulaTideProcessor& p)
     attachLearn (prevBtn, 10);     // previous preset
     attachLearn (settingsPanel.fxVolSlider, 36);
     attachLearn (settingsPanel.texVolSlider, 37);
+    attachLearn (blendSlider, 38);
 
     // Nothing of the instrument is reachable until a proof has verified.
     // Built at construction, so the gate is up before the first paint.
@@ -746,10 +850,115 @@ NebulaTideEditor::NebulaTideEditor (NebulaTideProcessor& p)
 
 NebulaTideEditor::~NebulaTideEditor()
 {
+    processor.onSetlistStep = nullptr;   // the processor outlives this window
 #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
     openGL.detach();
 #endif
     setLookAndFeel (nullptr);
+}
+
+// A click outside an open panel closes it, the way a menu closes. The
+// button that opened the panel is left alone, or its own click would reopen
+// what this just shut.
+// The first-launch tour. Five steps: the setlist button, then the three
+// buttons inside it that build and start a set, then the blend control.
+void NebulaTideEditor::startTour()
+{
+    if (tour != nullptr) return;
+    settingsPanel.setVisible (false);
+    if (studio != nullptr) studio->setVisible (false);
+
+    juce::Component::SafePointer<NebulaTideEditor> safe (this);
+    tour = std::make_unique<TourOverlay> ([safe]
+    {
+        if (safe == nullptr) return;
+        firstrun::set ("tourSeen", true);
+        safe->setlistPanel->setVisible (false);
+        juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->tour.reset(); });
+    });
+    auto openSet  = [this] { setlistPanel->setVisible (true); setlistPanel->toFront (false); tour->toFront (true); };
+    auto closeSet = [this] { setlistPanel->setVisible (false); };
+
+    tour->addStep (&setlistBtn, "SETLIST",
+                   "A set is the songs for a service, in order, each with its preset, blend and key.");
+    tour->addStep (&setlistPanel->newSetButton(), "NEW SET",
+                   "Create a set and name it. + ADD SONG adds a line for each song.", openSet);
+    tour->addStep (&setlistPanel->captureButton(), "CAPTURE CURRENT",
+                   "Set up a song on the main screen - preset, blend, key - then capture it into the selected line.");
+    tour->addStep (&setlistPanel->startButton(), "START SET",
+                   "The window becomes the live screen. NEXT and BACK step the set; a footswitch on CC 80 / 81 does the same.");
+    tour->addStep (&blendBtn, "BLEND",
+                   "Layer a second preset under the pad and set how much of it is heard.", closeSet);
+    addAndMakeVisible (*tour);
+    tour->setBounds (getLocalBounds());
+    tour->start();
+}
+
+// Drawn over the buttons: SETLIST is new in 2.1, so until it has been opened
+// once it sits in a breathing glow with a NEW tag beside it.
+void NebulaTideEditor::paintOverChildren (juce::Graphics& g)
+{
+    if (setlistSeen || ! setlistBtn.isVisible() || tour != nullptr) return;
+
+    const auto b = setlistBtn.getBounds().toFloat();
+    const float pulse = 0.55f + 0.45f * std::sin ((float) juce::Time::getMillisecondCounter() * 0.004f);
+    ui::drawBloom (g, b.getCentre(), b.getWidth() * 0.9f, colours::seaBright, 0.25f + 0.3f * pulse);
+    g.setColour (colours::seaBright.withAlpha (0.5f + 0.5f * pulse));
+    g.drawRoundedRectangle (b.expanded (3.0f), 8.0f, 1.5f);
+
+    auto tag = juce::Rectangle<float> (34.0f, 14.0f).withCentre ({ b.getRight() - 4.0f, b.getY() - 2.0f });
+    g.setColour (colours::seaBright);
+    g.fillRoundedRectangle (tag, 7.0f);
+    g.setColour (colours::bgDeep);
+    g.setFont (ui::labelFont (9.0f));
+    g.drawText ("NEW", tag, juce::Justification::centred);
+}
+
+void NebulaTideEditor::mouseDown (const juce::MouseEvent& e)
+{
+    if (tour != nullptr) return;           // the tour opens and closes panels itself
+    auto* hit = e.originalComponent;
+    auto closeIfOutside = [hit] (juce::Component& panel, juce::Component& toggle)
+    {
+        if (! panel.isVisible()) return;
+        if (hit == &panel || panel.isParentOf (hit)) return;
+        if (hit == &toggle || toggle.isParentOf (hit)) return;
+        panel.setVisible (false);
+    };
+    closeIfOutside (settingsPanel, settingsBtn);
+    if (setlistPanel != nullptr) closeIfOutside (*setlistPanel, setlistBtn);
+    if (studio != nullptr)       closeIfOutside (*studio, studioBtn);
+}
+
+// A short menu of the other presets. Choosing one blends it under whatever
+// is playing; keys it lacks play the main preset alone.
+void NebulaTideEditor::chooseBlendPreset()
+{
+    const auto& presets = processor.getPresets();
+    const int a = processor.getCurrentPadIndex() >= 0 ? processor.getCurrentPadIndex() : viewIndex;
+    juce::PopupMenu m;
+    m.addSectionHeader ("BLEND WITH");
+    for (int i = 0; i < presets.size(); ++i)
+    {
+        if (i == a) continue;
+        int have = 0;
+        for (int k = 0; k < 12; ++k) if (presets.getReference (i).hasKey (k)) ++have;
+        m.addItem (presets.getReference (i).name + "   " + juce::String (have) + "/12 keys",
+                   [this, i] { processor.setBlendPad (i); });
+    }
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&blendBtn));
+}
+
+// The live screen comes and goes with the set; the chip under the preset
+// name says where the set is while it runs.
+void NebulaTideEditor::liveStateChanged()
+{
+    const bool live = setlistPanel->isLive();
+    if (live) liveView->refresh();
+    liveView->setVisible (live);
+    if (live) liveView->toFront (false);
+    setChip.setVisible (live);
+    resized();
 }
 
 void NebulaTideEditor::browse (int dir)
@@ -990,13 +1199,13 @@ LibraryDownloader::LibraryDownloader (NebulaTideProcessor& p, std::function<void
             }
             else
             {
-                safe->messageText = "The sound library could not be installed.\nPlease reinstall Nebula Tide.";
+                safe->messageText = "The sound library could not be installed.\nReinstall Nebula Tide.";
                 safe->state.store (3);
             }
         });
     });
    #else
-    messageText = "Sound library not found.\nPlease reinstall Nebula Tide so the sounds are installed with the app.";
+    messageText = "Sound library not found.\nReinstall Nebula Tide.";
     diagnosticText = NebulaTideProcessor::librarySearchReport();
     state.store (3);
    #endif
@@ -1024,7 +1233,7 @@ void LibraryDownloader::paint (juce::Graphics& g)
     g.setFont (ui::bodyFont (12.5f));
     g.setColour (colours::textDim);
     const juce::String msg = state.load() == 2
-        ? "Installing the sound library...  " + juce::String ((int) (fraction.load() * 100)) + "%"
+        ? "Installing sound library  " + juce::String ((int) (fraction.load() * 100)) + "%"
         : messageText;
     g.drawFittedText (msg, box.reduced (30, 0).removeFromTop (70).toNearestInt(), juce::Justification::centred, 3);
 
@@ -1060,9 +1269,9 @@ void SettingsPanel::paint (juce::Graphics& g)
     g.drawText ("S E T T I N G S", getLocalBounds().removeFromTop (44), juce::Justification::centred);
 
     // ── the page list down the left ──
-    static const char* const navTitle[] = { "MIDI / INPUT", "SOUND SHAPING", "LIBRARY", "SYSTEM" };
+    static const char* const navTitle[] = { "MIDI / INPUT", "SOUND SHAPING", "LIBRARY", "SYSTEM", "HELP" };
     static const char* const navSub[]   = { "Control & playback", "Pad & texture",
-                                            "Sounds & content", "Devices & misc" };
+                                            "Sounds & content", "Devices & misc", "How to" };
 
     for (int i = 0; i < numPages; ++i)
     {
@@ -1093,7 +1302,7 @@ void SettingsPanel::paint (juce::Graphics& g)
 
     // ── the card the page sits on ──
     static const char* const cardCaption[] = { "CONTROL & PLAYBACK", "TEXTURE & EVOLUTION",
-                                               "SOUND LIBRARY", "DEVICE & ABOUT" };
+                                               "SOUND LIBRARY", "DEVICE & ABOUT", "GUIDE" };
     const auto card = cardBounds.toFloat();
     g.setColour (juce::Colour (0xff04182a).withAlpha (0.5f));
     g.fillRoundedRectangle (card, 10.0f);
@@ -1118,8 +1327,8 @@ void SettingsPanel::paint (juce::Graphics& g)
         g.setFont (juce::Font (juce::FontOptions (10.5f)));
         g.setColour (colours::textDim);
         g.drawFittedText (
-            "ZONES  FX C2-B2  |  KEYS C3-B4 (pitch = key)  |  TEXTURES C5-B5        "
-            "KEYS  A W S E D F T G Y H U J = C..B   SPACE play/stop",
+            "ZONES   FX C2-B2   |   KEYS C3-B4   |   TEXTURES C5-B5\n"
+            "KEYBOARD   A W S E D F T G Y H U J = C-B   |   SPACE play / stop",
             footerBounds, juce::Justification::centredLeft, 2);
     }
 }
@@ -1134,7 +1343,7 @@ void SettingsPanel::refreshLibraryPath()
                               + (pick != juce::File() ? "   (chosen)" : "   (default)"),
                             juce::dontSendNotification);
     else
-        soundsPath.setText ("No sound library found - choose the folder containing NebulaTide.ntlib",
+        soundsPath.setText ("Sound library not found. Choose the folder containing NebulaTide.ntlib.",
                             juce::dontSendNotification);
 
     soundsPath.setColour (juce::Label::textColourId,
@@ -1159,7 +1368,7 @@ void SettingsPanel::chooseLibraryFolder()
             // with the same blank screen this setting exists to cure.
             if (dir.findChildFiles (juce::File::findFiles, false, "*.ntlib").isEmpty())
             {
-                soundsPath.setText ("No .ntlib file in " + dir.getFullPathName(),
+                soundsPath.setText ("No sound library in " + dir.getFullPathName() + ".",
                                     juce::dontSendNotification);
                 soundsPath.setColour (juce::Label::textColourId, juce::Colour (0xffff5a6e));
                 return;
@@ -1175,6 +1384,7 @@ void SettingsPanel::resized()
 {
     aboutView.setBounds (getLocalBounds().reduced (18, 14));
 
+    closeBtn.setBounds (getLocalBounds().removeFromTop (44).removeFromRight (46).reduced (10, 8));
     auto body = getLocalBounds().reduced (22, 14);
     body.removeFromTop (34);                       // under the SETTINGS title
 
@@ -1211,6 +1421,15 @@ void SettingsPanel::resized()
                 auto chRow = area.removeFromTop (26);
                 channelLabel.setBounds (chRow.removeFromLeft (104));
                 channelBox.setBounds (chRow.removeFromLeft (170).reduced (4, 2));
+            }
+            // one channel per zone, in a tighter column under the main one
+            for (auto pair : { std::pair<juce::Label*, juce::ComboBox*> { &keysChLabel, &keysChBox },
+                               { &fxChLabel, &fxChBox }, { &texChLabel, &texChBox } })
+            {
+                auto r = area.removeFromTop (24);
+                r.removeFromLeft (18);
+                pair.first->setBounds (r.removeFromLeft (86));
+                pair.second->setBounds (r.removeFromLeft (170).reduced (4, 2));
             }
             area.removeFromTop (8);
             footerBounds = area.removeFromBottom (28);
@@ -1270,6 +1489,14 @@ void SettingsPanel::resized()
             break;
         }
 
+        case pageHelp:
+        {
+            tourBtn.setBounds (area.removeFromBottom (30).removeFromLeft (130).reduced (0, 2));
+            area.removeFromBottom (8);
+            helpText.setBounds (area);
+            break;
+        }
+
         case pageSystem: default:
         {
            #if NEBULA_REQUIRE_LICENSE
@@ -1310,8 +1537,8 @@ void SettingsPanel::timerCallback()
         texVolSlider.setValue (processor.getAuxVolume (1), juce::dontSendNotification);
 
     licenseStatus.setText (processor.license.isLicensed()
-                             ? "Licensed on this device."
-                             : "Not activated.", juce::dontSendNotification);
+                             ? "Licensed on this device"
+                             : "Not activated", juce::dontSendNotification);
     deactivateBtn.setEnabled (processor.license.isLicensed());
 
     const int learning = processor.learningAction();
@@ -1436,8 +1663,41 @@ void NebulaTideEditor::timerCallback()
     }
     updatePadStates();
     updateReverbButtons();
-    keysBtn.setColour (juce::TextButton::textColourOffId,
-                       zoneKeyboard.isVisible() ? colours::seaBright : colours::textDim);
+    // The tour runs once, after the window is on screen and nothing else -
+    // the licence gate, the library install - is in the way.
+    if (! tourChecked && isShowing() && activation == nullptr && downloader == nullptr)
+    {
+        tourChecked = true;
+        if (! firstrun::get ("tourSeen") && ! processor.getPresets().isEmpty())
+            startTour();
+    }
+    setlistBtn.setColour (juce::TextButton::textColourOffId,
+                          ! setlistSeen || setlistPanel->isLive() || setlistPanel->isVisible() ? colours::seaBright : colours::textDim);
+    if (! setlistSeen) repaint (setlistBtn.getBounds().expanded (30));   // keeps the glow breathing
+
+    // ── 2.1 ──
+    {
+        const auto& presets = processor.getPresets();
+        const int b = processor.getBlendPadIndex();
+        const bool hasB = b >= 0 && b < presets.size();
+        blendBtn.setVisible (! hasB && ! presets.isEmpty());
+        blendSlider.setVisible (hasB);
+        blendClearBtn.setVisible (hasB);
+        for (auto* pad : pads)
+        {
+            pad->hasBlend = hasB;
+            if (hasB) { pad->blendTint = presets.getReference (b).colour; pad->blendName = presets.getReference (b).name.toUpperCase(); }
+        }
+
+        if (setlistPanel->isLive())
+            if (auto* l = setlistPanel->current())
+            {
+                auto* n = setlistPanel->songAt (setlistPanel->position() + 1);
+                setChip.setText (l->name.toUpperCase() + "   " + juce::String (setlistPanel->position() + 1) + " / " + juce::String (l->songs.size())
+                                   + "   " + (n ? "NEXT: " + n->title.toUpperCase() : juce::String ("LAST SONG")),
+                                 juce::dontSendNotification);
+            }
+    }
 
     if (midiDrag.isVisible())
     {
@@ -1462,7 +1722,7 @@ void NebulaTideEditor::paint (juce::Graphics& g)
     {
         g.setColour (colours::textDim);
         g.setFont (juce::Font (juce::FontOptions (14.0f)));
-        g.drawFittedText ("No pads found.\nAdd audio files to the 'presets' folder and rebuild,\nor place a 'presets' folder next to the app.",
+        g.drawFittedText ("No presets found.\nPlace a 'presets' folder next to the app.",
                           getLocalBounds().reduced (60), juce::Justification::centred, 4);
     }
 
@@ -1538,9 +1798,9 @@ void NebulaTideEditor::resized()
     title.setBounds (header.removeFromLeft (compact ? 200 : 280));
     settingsBtn.setBounds (header.removeFromRight (86));
     header.removeFromRight (6);
-    keysBtn.setBounds (header.removeFromRight (compact ? 54 : 62));
-    header.removeFromRight (6);
     studioBtn.setBounds (header.removeFromRight (compact ? 64 : 74));
+    header.removeFromRight (6);
+    setlistBtn.setBounds (header.removeFromRight (compact ? 66 : 78));
     if (midiDrag.isVisible())
     {
         header.removeFromRight (6);
@@ -1558,6 +1818,19 @@ void NebulaTideEditor::resized()
     settingsPanel.setBounds (safe.withSizeKeepingCentre (
         juce::jmin (620, safe.getWidth() - 80), juce::jmin (620, safe.getHeight() - 100)));
     settingsPanel.toFront (false);
+    if (tour != nullptr) { tour->setBounds (getLocalBounds()); tour->toFront (false); }
+    if (setlistPanel != nullptr)
+    {
+        setlistPanel->setBounds (safe.withSizeKeepingCentre (
+            juce::jmin (900, safe.getWidth() - 40), juce::jmin (640, safe.getHeight() - 40)));
+        setlistPanel->toFront (false);
+    }
+    if (liveView != nullptr)
+    {
+        // Everything above the footer, so volume, the space and pan stay put.
+        liveView->setBounds (safe.withTrimmedBottom (compact ? 112 : 170));
+        if (liveView->isVisible()) liveView->toFront (false);
+    }
     if (studio != nullptr)
     {
         studio->setBounds (safe.withSizeKeepingCentre (
@@ -1574,6 +1847,7 @@ void NebulaTideEditor::resized()
     prevBtn.setBounds (nav.removeFromLeft (40));
     nextBtn.setBounds (nav.removeFromRight (40));
     presetLabel.setBounds (nav);
+    setChip.setBounds (nav.getX() - 60, nav.getBottom() + 2, nav.getWidth() + 120, 16);
 
     // footer
     auto footer = compact ? area.removeFromBottom (112).reduced (28, 8)
@@ -1615,14 +1889,11 @@ void NebulaTideEditor::resized()
     fadeLabel.setBounds (fadeArea.removeFromBottom (16));
     fadeSlider.setBounds (fadeArea);
 
-    // Kontakt-style zoned keyboard strip (when shown), then the key planets ribbon
-    if (zoneKeyboard.isVisible())
-        zoneKeyboard.setBounds (area.removeFromBottom (74).reduced (30, 0).withTrimmedBottom (6));
     // SHIMMER sits beside the keys as a single macro knob — one sweep takes
     // the whole effect from silent to cascading, so it wants presence rather
     // than a slider buried among the reverb trims.
     {
-        const int keyRowH = compact ? 74 : (zoneKeyboard.isVisible() ? 100 : 110);
+        const int keyRowH = compact ? 74 : 110;
         auto keyRow = area.removeFromBottom (keyRowH).reduced (30, 0);
         auto shimArea = keyRow.removeFromRight (compact ? 80 : 112);
         shimLabel.setBounds (shimArea.removeFromBottom (16));
@@ -1652,6 +1923,14 @@ void NebulaTideEditor::resized()
                                                   padSize, padSize);
         for (auto* pad : pads)
             pad->setBounds (centre);
+
+        // The one addition under the pad: a second preset, or its slider.
+        const auto row = juce::Rectangle<int> (centre.getX(), centre.getBottom() + 6, centre.getWidth(), 22);
+        blendBtn.setBounds (row.withSizeKeepingCentre (104, 22));
+        auto r = row;
+        blendClearBtn.setBounds (r.removeFromRight (22));
+        r.removeFromRight (4);
+        blendSlider.setBounds (r);
     }
 }
 
@@ -1665,7 +1944,7 @@ void MidiDragHandle::paint (juce::Graphics& g)
     const auto tint = armed ? colours::seaBright : colours::textDim;
 
     if (armed)
-        ui::drawBloom (g, r.getCentre(), r.getWidth() * 0.6f, colours::seaBright, 0.45f);
+        ui::drawBloom (g, r.getCentre(), juce::jmin (r.getWidth(), r.getHeight()) * 0.5f, colours::seaBright, 0.45f);
 
     g.setColour (colours::bgMid.withAlpha (armed ? 0.8f : 0.42f));
     g.fillRoundedRectangle (r, 6.0f);

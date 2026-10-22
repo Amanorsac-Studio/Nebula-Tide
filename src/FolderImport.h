@@ -78,11 +78,10 @@ public:
         }
 
         if (match.files.isEmpty())
-            summary.setText ("No audio files in this folder.", juce::dontSendNotification);
+            summary.setText ("No audio files found.", juce::dontSendNotification);
         else
             summary.setText (juce::String (match.files.size()) + " audio files.  "
-                               + juce::String (match.numMatched()) + " of 12 keys matched from the file names.  "
-                               + "Check each key, then Import.",
+                               + juce::String (match.numMatched()) + " of 12 keys matched.",
                              juce::dontSendNotification);
 
         importBtn.setEnabled (! match.files.isEmpty());

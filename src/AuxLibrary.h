@@ -35,7 +35,7 @@ public:
         heading.setColour (juce::Label::textColourId, colours::foam);
         addAndMakeVisible (heading);
 
-        hint.setText ("Drop audio files here, or use the buttons. Right-hand column is textures.",
+        hint.setText ("Drop audio files or use the buttons.",
                       juce::dontSendNotification);
         hint.setFont (ui::bodyFont (10.5f));
         hint.setColour (juce::Label::textColourId, colours::textDim);
@@ -96,7 +96,7 @@ public:
         auto a = getLocalBounds().reduced (22, 16);
         auto top = a.removeFromTop (28);
         heading.setBounds (top.removeFromLeft (200));
-        closeBtn.setBounds (top.removeFromRight (76));
+        closeBtn.setBounds (top.removeFromRight (30));
         message.setBounds (top.reduced (6, 0));
         hint.setBounds (a.removeFromTop (18));
         a.removeFromTop (8);
@@ -157,7 +157,7 @@ private:
             refresh();
             say (juce::String (added) + (added == 1 ? " sound added." : " sounds added."), false);
         }
-        else say (error.isNotEmpty() ? error : "Nothing was added.", true);
+        else say (error.isNotEmpty() ? error : "Nothing added.", true);
     }
 
     void say (const juce::String& text, bool bad)
@@ -261,7 +261,7 @@ private:
     NebulaTideProcessor& processor;
     std::function<void()> changed;
     juce::Label heading, hint, message;
-    juce::TextButton closeBtn { "DONE" };
+    juce::TextButton closeBtn { juce::String::fromUTF8 ("\xc3\x97") };
     Column cols[2];
     bool dropping = false;
     std::unique_ptr<juce::FileChooser> chooser;

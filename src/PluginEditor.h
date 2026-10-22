@@ -5,6 +5,9 @@
 #include "ActivationView.h"
 #include "AboutView.h"
 #include <juce_opengl/juce_opengl.h>
+#include "SetlistPanel.h"
+#include "Tour.h"
+#include "FirstRun.h"
 
 // Defined in PluginEditor.cpp; declared here so components written inline in
 // this header can use the theme colours too.
@@ -100,6 +103,11 @@ public:
     bool isActivePad = false;
     float glowPhase = 0.0f;
     juce::Colour tint { 0xff4fe3ff };   // authored per-preset in Nebula Forge
+    // A second preset blended under this one shows as its colour creeping in
+    // from one corner and its name under the pad's own.
+    bool hasBlend = false;
+    juce::Colour blendTint { 0xffa88cff };
+    juce::String blendName;
 };
 
 //==============================================================================
@@ -344,6 +352,23 @@ public:
         };
         addAndMakeVisible (channelBox);
 
+        // One channel per zone, for a keyboard split three ways. "Same as
+        // above" follows the channel chosen for everything else.
+        auto zoneChannel = [this] (juce::Label& l, const juce::String& text, juce::ComboBox& box, std::atomic<int>& target)
+        {
+            l.setText (text, juce::dontSendNotification);
+            l.setFont (juce::Font (juce::FontOptions (10.0f)).withExtraKerningFactor (0.3f));
+            addAndMakeVisible (l);
+            box.addItem ("Same as above", 1);
+            for (int c = 1; c <= 16; ++c) box.addItem ("Channel " + juce::String (c), c + 1);
+            box.setSelectedId (target.load() + 1, juce::dontSendNotification);
+            box.onChange = [&box, &target] { target.store (juce::jmax (0, box.getSelectedId() - 1)); };
+            addAndMakeVisible (box);
+        };
+        zoneChannel (keysChLabel, "KEYS C3-B4",     keysChBox, processor.keysChannel);
+        zoneChannel (fxChLabel,   "FX C2-B2",       fxChBox,   processor.fxChannel);
+        zoneChannel (texChLabel,  "TEXTURES C5-B5", texChBox,  processor.texChannel);
+
         blendLabel.setText ("LOOP BLEND", juce::dontSendNotification);
         blendLabel.setFont (juce::Font (juce::FontOptions (10.0f)).withExtraKerningFactor (0.3f));
         addAndMakeVisible (blendLabel);
@@ -402,7 +427,7 @@ public:
             processor.license.deactivateThisDevice ([this] (amanorsacstudio::LicenseResult r)
             {
                 deactivateBtn.setEnabled (true);
-                licenseStatus.setText (r.ok ? "Deactivated. Reopen to enter a key."
+                licenseStatus.setText (r.ok ? "Deactivated. Restart to enter a key."
                                             : r.message, juce::dontSendNotification);
             });
         };
@@ -447,6 +472,43 @@ public:
         addAndMakeVisible (aboutBtn);
         addChildComponent (aboutView);
 
+        closeBtn.onClick = [this] { setVisible (false); };
+        addAndMakeVisible (closeBtn);
+
+        helpText.setMultiLine (true);
+        helpText.setReadOnly (true);
+        helpText.setCaretVisible (false);
+        helpText.setScrollbarsShown (true);
+        helpText.setFont (ui::bodyFont (12.5f));
+        helpText.setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
+        helpText.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
+        helpText.setText (
+            "SETLISTS\n"
+            "1.  SETLIST, then + NEW SET. Name the set.\n"
+            "2.  + ADD SONG for each song. On the main screen, choose the preset, blend and key, then CAPTURE CURRENT.\n"
+            "3.  UP and DOWN set the order.\n"
+            "4.  START SET. The window becomes the live screen.\n"
+            "5.  NEXT and BACK step the set. A footswitch on CC 80 (next) and CC 81 (back) does the same.\n"
+            "6.  END SET stops the pad and closes the live screen.\n"
+            "\n"
+            "BLENDING TWO PRESETS\n"
+            "1.  + BLEND under the pad, then choose a second preset.\n"
+            "2.  The slider sets how much of it is heard.  \xc3\x97 removes it.\n"
+            "3.  A key the second preset does not have plays the first preset alone (marked A).\n"
+            "\n"
+            "MIDI LEARN\n"
+            "1.  Right-click any control, or use LEARN in MIDI / INPUT.\n"
+            "2.  Move the knob or press the key on the controller.\n"
+            "3.  A controller drives one thing at a time; learning it again moves it.\n"
+            "\n"
+            "ZONES\n"
+            "FX  C2-B2      KEYS  C3-B4      TEXTURES  C5-B5\n"
+            "Each zone can listen on its own MIDI channel.\n",
+            false);
+        addAndMakeVisible (helpText);
+        tourBtn.onClick = [this] { setVisible (false); if (onShowTour) onShowTour(); };
+        addAndMakeVisible (tourBtn);
+
         setPage (0);
         startTimerHz (10);
     }
@@ -455,7 +517,8 @@ public:
     // Everything used to be one long column, which meant hunting past the
     // shimmer controls to reach the sound library. Four pages, chosen down the
     // left, each holding only what belongs together.
-    enum { pageMidi = 0, pageSound, pageLibrary, pageSystem, numPages };
+    enum { pageMidi = 0, pageSound, pageLibrary, pageSystem, pageHelp, numPages };
+    std::function<void()> onShowTour;   // set by the editor
 
     void setPage (int p)
     {
@@ -471,7 +534,8 @@ public:
             for (auto* c : cs) c->setVisible (visible);
         };
 
-        show (midi, { &gateBtn, &ignoreNotesBtn, &channelLabel, &channelBox, &viewport });
+        show (midi, { &gateBtn, &ignoreNotesBtn, &channelLabel, &channelBox, &viewport,
+                      &keysChLabel, &keysChBox, &fxChLabel, &fxChBox, &texChLabel, &texChBox });
 
         show (snd, { &blendLabel, &blendSlider, &shimHeading,
                      &bloomLabel, &bloomSlider, &toneLabel, &toneSlider,
@@ -482,6 +546,7 @@ public:
         show (lib, { &soundsHeading, &soundsPath, &locateBtn, &resetLocationBtn });
 
         show (sys, { &licenseHeading, &licenseStatus, &deactivateBtn, &aboutBtn });
+        show (page == pageHelp, { &helpText, &tourBtn });
        #if ! NEBULA_REQUIRE_LICENSE
         licenseHeading.setVisible (false);
         licenseStatus.setVisible (false);
@@ -505,10 +570,15 @@ public:
     }
 
     juce::TextButton devicesBtn;   // wired by the editor (standalone only)
+    juce::TextButton closeBtn { juce::String::fromUTF8 ("\xc3\x97") };
+
+    // HELP: the steps, in the same words the tour uses.
+    juce::TextEditor helpText;
+    juce::TextButton tourBtn { "SHOW TOUR" };
     // Buyers move machines; without this they have to email support to free
     // a seat (standard R10).
     juce::Label licenseHeading, licenseStatus;
-    juce::TextButton deactivateBtn { "DEACTIVATE THIS DEVICE" };
+    juce::TextButton deactivateBtn { "DEACTIVATE DEVICE" };
 
     // Where the sounds are. Shown always, not just when something is broken,
     // so people can move the library to another drive on purpose rather than
@@ -524,10 +594,13 @@ public:
     AboutView aboutView;
     void chooseLibraryFolder();
     void refreshLibraryPath();
-    juce::ToggleButton gateBtn { "MIDI notes gate the pad (note off = fade out, like a sampler)" };
-    juce::ToggleButton ignoreNotesBtn { "IGNORE INCOMING NOTES - play your keyboard without changing keys or firing effects" };
+    juce::ToggleButton gateBtn { "Note gate: release fades the pad" };
+    juce::ToggleButton ignoreNotesBtn { "Ignore incoming notes" };
     juce::Label    channelLabel;   // which MIDI channel Nebula Tide answers on
     juce::ComboBox channelBox;
+    juce::Label    keysChLabel, fxChLabel, texChLabel;   // one channel per zone
+    juce::ComboBox keysChBox, fxChBox, texChBox;
+
     juce::Label blendLabel;        // loop crossfade length (pads, FX, textures)
     juce::Slider blendSlider;
 
@@ -538,7 +611,7 @@ public:
     juce::ComboBox pitchBox;
     // MANUAL frees the four destinations from the macro curve, the way turning
     // an assign off on a Montage hands the parameter back to you.
-    juce::ToggleButton manualBtn { "MANUAL - set shimmer controls by hand instead of following the knob" };
+    juce::ToggleButton manualBtn { "Manual shimmer controls" };
     using SlAtt = juce::AudioProcessorValueTreeState::SliderAttachment;
     using CbAtt = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
     std::unique_ptr<SlAtt> bloomAtt, toneAtt, sizeAtt, densityAtt;
@@ -661,6 +734,7 @@ public:
     ~NebulaTideEditor() override;
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
 
@@ -677,7 +751,6 @@ private:
     NebulaLookAndFeel lnf;
     NebulaBackground background { processor };
     KeyPlanets keyPlanets { processor };
-    ZoneKeyboard zoneKeyboard { processor };
     StarPlayer fxStar  { processor, 0, juce::Colour (0xffffd27b) };   // warm gold star
     StarPlayer texStar { processor, 1, juce::Colour (0xffff5a6e) };   // coral-red star
 
@@ -696,8 +769,29 @@ private:
 
     juce::TextButton settingsBtn { "SETTINGS" };
     juce::TextButton studioBtn { "STUDIO" };   // the preset dashboard
-    juce::TextButton keysBtn { "KEYS" };       // show/hide the zoned keyboard strip
     SettingsPanel settingsPanel { processor };
+
+    // First launch: the tour, and a dot on SETLIST until it has been opened.
+    std::unique_ptr<TourOverlay> tour;
+    void startTour();
+    bool tourChecked = false;
+    bool setlistSeen = true;
+
+    // ── 2.1 ──
+    // Setlists, and the live screen a set turns the window into.
+    juce::TextButton setlistBtn { "SETLIST" };
+    std::unique_ptr<SetlistPanel> setlistPanel;
+    std::unique_ptr<LiveView> liveView;
+    juce::Label setChip;                        // "Sunday 9 AM  2 / 6  Next: ..." under the preset name
+    void liveStateChanged();
+    // A second preset under the pad: one small button to add it, a short
+    // slider and a clear once it is there.
+    juce::TextButton blendBtn { "+ BLEND" }, blendClearBtn { juce::String::fromUTF8 ("\xc3\x97") };
+    juce::Slider blendSlider;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> blendAtt;
+    void chooseBlendPreset();
+    // A click anywhere outside an open panel closes it.
+    void mouseDown (const juce::MouseEvent&) override;
     std::unique_ptr<PresetStudio> studio;
     // Covers the whole window until a proof has verified. Removed, not hidden,
     // the instant isLicensed() turns true.

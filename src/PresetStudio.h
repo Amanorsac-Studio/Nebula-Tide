@@ -141,7 +141,7 @@ private:
 
     juce::Label   heading, nameLabel, colourLabel, keysLabel, auxLabel, message;
     juce::TextEditor nameBox;
-    juce::TextButton newBtn { "+ NEW PRESET" }, saveBtn { "SAVE" }, deleteBtn { "DELETE" }, closeBtn { "DONE" };
+    juce::TextButton newBtn { "+ NEW PRESET" }, saveBtn { "SAVE" }, deleteBtn { "DELETE" }, closeBtn { juce::String::fromUTF8 ("\xc3\x97") };
     juce::TextButton addFxBtn { "+ FX SOUND" }, addTexBtn { "+ TEXTURE" };
 
     // Sharing. The maker name is remembered rather than retyped, because a

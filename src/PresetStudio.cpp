@@ -25,14 +25,14 @@ void KeySlot::paint (juce::Graphics& g)
 
     g.setColour (colours::textDim.withAlpha (filled ? 0.85f : 0.45f));
     g.setFont (ui::bodyFont (9.5f));
-    g.drawFittedText (filled ? file.getFileName() : "drop audio  /  click",
+    g.drawFittedText (filled ? file.getFileName() : "Drop or click to add",
                       r.reduced (6.0f, 2.0f).toNearestInt(), juce::Justification::centredLeft, 2, 0.9f);
 
     if (filled)
     {
         g.setColour (colours::textDim.withAlpha (0.5f));
         g.setFont (ui::bodyFont (8.0f));
-        g.drawText ("right-click to clear", r.reduced (6.0f, 2.0f), juce::Justification::bottomRight);
+        g.drawText ("Right-click to clear", r.reduced (6.0f, 2.0f), juce::Justification::bottomRight);
     }
 }
 
@@ -66,7 +66,7 @@ PresetStudio::PresetStudio (NebulaTideProcessor& p, std::function<void()> onChan
     nameBox.setColour (juce::TextEditor::backgroundColourId, colours::bgDeep.withAlpha (0.7f));
     nameBox.setColour (juce::TextEditor::outlineColourId, colours::textDim.withAlpha (0.35f));
     nameBox.setColour (juce::TextEditor::textColourId, colours::foam);
-    nameBox.setTextToShowWhenEmpty ("My Pad", colours::textDim.withAlpha (0.5f));
+    nameBox.setTextToShowWhenEmpty ("Preset name", colours::textDim.withAlpha (0.5f));
     addAndMakeVisible (nameBox);
 
     for (int i = 0; i < 12; ++i)
@@ -135,7 +135,7 @@ PresetStudio::PresetStudio (NebulaTideProcessor& p, std::function<void()> onChan
     makerLabel.setFont (ui::labelFont (10.0f));
     makerLabel.setColour (juce::Label::textColourId, colours::textDim);
     addAndMakeVisible (makerLabel);
-    makerBox.setTextToShowWhenEmpty ("your name, optional", colours::textDim.withAlpha (0.6f));
+    makerBox.setTextToShowWhenEmpty ("Optional", colours::textDim.withAlpha (0.6f));
     if (auto saved = makerNameFile(); saved.existsAsFile())
         makerBox.setText (saved.loadFileAsString().trim(), false);
     addAndMakeVisible (makerBox);
@@ -268,7 +268,7 @@ void PresetStudio::browseForSlot (int key)
             if (f.existsAsFile() && key >= 0 && key < slots.size())
                 slots[key]->setFile (f);
             else if (fc.getURLResult().isEmpty() == false)
-                say ("That file could not be read.", true);
+                say ("File could not be read.", true);
         });
 }
 
@@ -360,7 +360,7 @@ void PresetStudio::sharePreset()
         if (s->getFile().existsAsFile() && s->getKey() >= 0 && s->getKey() < 12)
             keys[s->getKey()] = s->getFile();
 
-    if (meta.name.isEmpty()) { say ("Give the preset a name first.", true); return; }
+    if (meta.name.isEmpty()) { say ("Enter a preset name.", true); return; }
 
     // Look up the files behind the two dropdown choices.
     juce::File fxFile, texFile;
@@ -399,7 +399,7 @@ void PresetStudio::sharePreset()
             const auto r = presetshare::writePack (dest, meta, keys.data(), fxFile, texFile);
             if (r.failed()) { say (r.getErrorMessage(), true); return; }
 
-            say ("Shared. " + dest.getFileName() + " is ready to send.", false);
+            say ("Exported " + dest.getFileName() + ".", false);
         });
 }
 
@@ -467,10 +467,9 @@ void PresetStudio::acceptPack (const juce::File& src)
     loadPreset (landing);
 
     juce::String note = "Imported " + landing + ".";
-    if (got.meta.maker.isNotEmpty()) note += " Made by " + got.meta.maker + ".";
-    if (got.hasFx || got.hasTex) note += " Its sounds came with it.";
+    if (got.meta.maker.isNotEmpty()) note += "  By " + got.meta.maker + ".";
     if (! landing.equalsIgnoreCase (peeked.meta.name))
-        note += " Renamed, that name was taken.";
+        note += "  Renamed: the original name was in use.";
     say (note, false);
 }
 
@@ -505,7 +504,7 @@ void PresetStudio::save()
     // otherwise moving or deleting the source file would appear to break a
     // preset that is actually fine.
     loadPreset (editingName);
-    say ("Saved as \"" + editingName + "\". It is in your preset list now.", false);
+    say ("Saved as \"" + editingName + "\".", false);
 }
 
 void PresetStudio::removeCurrent()
@@ -606,8 +605,7 @@ void PresetStudio::paint (juce::Graphics& g)
     // a quiet note about where their files actually live
     g.setColour (colours::textDim.withAlpha (0.55f));
     g.setFont (ui::bodyFont (10.0f));
-    g.drawText ("Your sounds are copied to  " + NebulaTideProcessor::userContentDir().getFullPathName()
-                    + "  as ordinary audio files.",
+    g.drawText ("User presets: " + NebulaTideProcessor::userContentDir().getFullPathName(),
                 getLocalBounds().reduced (24, 12), juce::Justification::bottomLeft, true);
 }
 
@@ -620,7 +618,7 @@ void PresetStudio::resized()
 
     auto top = area.removeFromTop (30);
     heading.setBounds (top.removeFromLeft (140));
-    closeBtn.setBounds (top.removeFromRight (72));
+    closeBtn.setBounds (top.removeFromRight (30));
     message.setBounds (top.reduced (8, 0));
     area.removeFromTop (10);
 
