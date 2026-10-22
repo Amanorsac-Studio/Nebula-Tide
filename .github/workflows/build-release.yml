@@ -20,6 +20,8 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────
   windows:
     if: ${{ !startsWith(github.ref, 'refs/heads/ci-') }}   # ci-* branches: android only
+    permissions:
+      contents: write   # makes the build release
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -112,7 +114,28 @@ jobs:
           Compress-Archive -Path "build\NebulaTide_artefacts\Release\VST3\Nebula Tide V2.vst3" -DestinationPath dist\NebulaTide-Windows-VST3.zip
           Copy-Item installer\output\*.exe dist\
 
+      # Actions artifact storage is a shared org quota and has filled up more
+      # than once, throwing away finished builds. The release has no such
+      # quota, so the files go there as well: one pre-release per run.
+      - name: Publish to build release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: build-${{ github.run_number }}
+        run: |
+          set -e
+          files=$(ls dist/* 2>/dev/null || true)
+          [ -n "$files" ] || { echo "nothing to publish"; exit 0; }
+          for i in 1 2 3; do
+            gh release view "$TAG" >/dev/null 2>&1 && break
+            gh release create "$TAG" --target "$GITHUB_SHA" --prerelease \
+              --title "Build $GITHUB_RUN_NUMBER ($GITHUB_REF_NAME)" \
+              --notes "Build outputs for commit $GITHUB_SHA on $GITHUB_REF_NAME." 2>/dev/null && break
+            sleep $((i * 5))
+          done
+          gh release upload "$TAG" $files --clobber
       - uses: actions/upload-artifact@v4
+        continue-on-error: true   # quota failures must not sink a good build
         with:
           retention-days: 14
           name: NebulaTide-Windows
@@ -121,6 +144,8 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────
   macos:
     if: ${{ !startsWith(github.ref, 'refs/heads/ci-') }}
+    permissions:
+      contents: write   # makes the build release
     runs-on: macos-14
     env:
       HAS_MAC_SIGNING: ${{ secrets.MAC_CERT_P12 != '' }}
@@ -346,7 +371,25 @@ jobs:
           ditto -c -k --keepParent "AU/Nebula Tide V2.component" ../../../dist/NebulaTide-macOS-AU.zip
           cp ../../../installer/README.txt ../../../dist/
 
+      - name: Publish to build release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: build-${{ github.run_number }}
+        run: |
+          set -e
+          files=$(ls dist/* 2>/dev/null || true)
+          [ -n "$files" ] || { echo "nothing to publish"; exit 0; }
+          for i in 1 2 3; do
+            gh release view "$TAG" >/dev/null 2>&1 && break
+            gh release create "$TAG" --target "$GITHUB_SHA" --prerelease \
+              --title "Build $GITHUB_RUN_NUMBER ($GITHUB_REF_NAME)" \
+              --notes "Build outputs for commit $GITHUB_SHA on $GITHUB_REF_NAME." 2>/dev/null && break
+            sleep $((i * 5))
+          done
+          gh release upload "$TAG" $files --clobber
       - uses: actions/upload-artifact@v4
+        continue-on-error: true   # quota failures must not sink a good build
         with:
           retention-days: 14
           name: NebulaTide-macOS
@@ -357,6 +400,8 @@ jobs:
     if: ${{ !startsWith(github.ref, 'refs/heads/ci-') }}
     # Apple refuses uploads built with anything older than the iOS 26 SDK,
     # which ships with Xcode 26, which needs a macOS 15 or later runner.
+    permissions:
+      contents: write   # makes the build release
     runs-on: macos-26
     env:
       # step-level `if` can read job env but not secrets directly
@@ -547,8 +592,27 @@ jobs:
       # App Store record, a certificate secret that will not decode, an SDK
       # Apple has just deprecated. Every one of those has happened here, and
       # each time a perfectly good build was thrown away with the job.
+      - name: Publish to build release
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: build-${{ github.run_number }}
+        run: |
+          set -e
+          files=$(ls ipa/*.ipa 2>/dev/null || true)
+          [ -n "$files" ] || { echo "nothing to publish"; exit 0; }
+          for i in 1 2 3; do
+            gh release view "$TAG" >/dev/null 2>&1 && break
+            gh release create "$TAG" --target "$GITHUB_SHA" --prerelease \
+              --title "Build $GITHUB_RUN_NUMBER ($GITHUB_REF_NAME)" \
+              --notes "Build outputs for commit $GITHUB_SHA on $GITHUB_REF_NAME." 2>/dev/null && break
+            sleep $((i * 5))
+          done
+          gh release upload "$TAG" $files --clobber
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true   # quota failures must not sink a good build
         with:
           retention-days: 14
           name: NebulaTide-iOS
@@ -564,6 +628,8 @@ jobs:
   # makes two files: the Play bundle, which has no licence screen, and the
   # website APK, which asks for a licence key. Without them, a debug APK.
   android:
+    permissions:
+      contents: write   # makes the build release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -717,7 +783,28 @@ jobs:
           fi
           ls -la ../../NebulaTide*Android* || true
 
+      # Actions artifact storage is a shared org quota and has filled up more
+      # than once, throwing away finished builds. The release has no such
+      # quota, so the files go there as well: one pre-release per run.
+      - name: Publish to build release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: build-${{ github.run_number }}
+        run: |
+          set -e
+          files=$(ls NebulaTide*Android*.apk NebulaTide*Android*.aab 2>/dev/null || true)
+          [ -n "$files" ] || { echo "nothing to publish"; exit 0; }
+          for i in 1 2 3; do
+            gh release view "$TAG" >/dev/null 2>&1 && break
+            gh release create "$TAG" --target "$GITHUB_SHA" --prerelease \
+              --title "Build $GITHUB_RUN_NUMBER ($GITHUB_REF_NAME)" \
+              --notes "Build outputs for commit $GITHUB_SHA on $GITHUB_REF_NAME." 2>/dev/null && break
+            sleep $((i * 5))
+          done
+          gh release upload "$TAG" $files --clobber
       - uses: actions/upload-artifact@v4
+        continue-on-error: true   # quota failures must not sink a good build
         with:
           retention-days: 14
           name: NebulaTide-Android
