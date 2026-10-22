@@ -493,7 +493,7 @@ public:
             "\n"
             "BLENDING TWO PRESETS\n"
             "1.  + BLEND under the pad, then choose a second preset.\n"
-            "2.  The slider sets how much of it is heard.  \xc3\x97 removes it.\n"
+            "2.  The slider sets how much of it is heard. The x beside it removes it.\n"
             "3.  A key the second preset does not have plays the first preset alone (marked A).\n"
             "\n"
             "MIDI LEARN\n"

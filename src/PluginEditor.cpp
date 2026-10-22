@@ -887,7 +887,11 @@ void NebulaTideEditor::startTour()
                    "Set up a song on the main screen - preset, blend, key - then capture it into the selected line.");
     tour->addStep (&setlistPanel->startButton(), "START SET",
                    "The window becomes the live screen. NEXT and BACK step the set; a footswitch on CC 80 / 81 does the same.");
-    tour->addStep (&blendBtn, "BLEND",
+    // With a blend already active the button is hidden and the slider is
+    // what the person sees, so the spotlight follows whichever is showing.
+    tour->addStep (blendBtn.isVisible() ? static_cast<juce::Component*> (&blendBtn)
+                                        : static_cast<juce::Component*> (&blendSlider),
+                   "BLEND",
                    "Layer a second preset under the pad and set how much of it is heard.", closeSet);
     addAndMakeVisible (*tour);
     tour->setBounds (getLocalBounds());
