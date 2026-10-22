@@ -124,8 +124,9 @@ jobs:
           TAG: build-${{ github.run_number }}
         run: |
           set -e
-          files=$(ls dist/* 2>/dev/null || true)
-          [ -n "$files" ] || { echo "nothing to publish"; exit 0; }
+          shopt -s nullglob
+          files=(dist/*)
+          [ ${#files[@]} -gt 0 ] || { echo "nothing to publish"; exit 0; }
           for i in 1 2 3; do
             gh release view "$TAG" >/dev/null 2>&1 && break
             gh release create "$TAG" --target "$GITHUB_SHA" --prerelease \
@@ -133,7 +134,7 @@ jobs:
               --notes "Build outputs for commit $GITHUB_SHA on $GITHUB_REF_NAME." 2>/dev/null && break
             sleep $((i * 5))
           done
-          gh release upload "$TAG" $files --clobber
+          gh release upload "$TAG" "${files[@]}" --clobber
       - uses: actions/upload-artifact@v4
         continue-on-error: true   # quota failures must not sink a good build
         with:
@@ -378,8 +379,9 @@ jobs:
           TAG: build-${{ github.run_number }}
         run: |
           set -e
-          files=$(ls dist/* 2>/dev/null || true)
-          [ -n "$files" ] || { echo "nothing to publish"; exit 0; }
+          shopt -s nullglob
+          files=(dist/*)
+          [ ${#files[@]} -gt 0 ] || { echo "nothing to publish"; exit 0; }
           for i in 1 2 3; do
             gh release view "$TAG" >/dev/null 2>&1 && break
             gh release create "$TAG" --target "$GITHUB_SHA" --prerelease \
@@ -387,7 +389,7 @@ jobs:
               --notes "Build outputs for commit $GITHUB_SHA on $GITHUB_REF_NAME." 2>/dev/null && break
             sleep $((i * 5))
           done
-          gh release upload "$TAG" $files --clobber
+          gh release upload "$TAG" "${files[@]}" --clobber
       - uses: actions/upload-artifact@v4
         continue-on-error: true   # quota failures must not sink a good build
         with:
@@ -600,8 +602,9 @@ jobs:
           TAG: build-${{ github.run_number }}
         run: |
           set -e
-          files=$(ls ipa/*.ipa 2>/dev/null || true)
-          [ -n "$files" ] || { echo "nothing to publish"; exit 0; }
+          shopt -s nullglob
+          files=(ipa/*.ipa)   # the file name has spaces, so an array, not a string
+          [ ${#files[@]} -gt 0 ] || { echo "nothing to publish"; exit 0; }
           for i in 1 2 3; do
             gh release view "$TAG" >/dev/null 2>&1 && break
             gh release create "$TAG" --target "$GITHUB_SHA" --prerelease \
@@ -609,7 +612,7 @@ jobs:
               --notes "Build outputs for commit $GITHUB_SHA on $GITHUB_REF_NAME." 2>/dev/null && break
             sleep $((i * 5))
           done
-          gh release upload "$TAG" $files --clobber
+          gh release upload "$TAG" "${files[@]}" --clobber
       - uses: actions/upload-artifact@v4
         if: always()
         continue-on-error: true   # quota failures must not sink a good build
@@ -793,8 +796,9 @@ jobs:
           TAG: build-${{ github.run_number }}
         run: |
           set -e
-          files=$(ls NebulaTide*Android*.apk NebulaTide*Android*.aab 2>/dev/null || true)
-          [ -n "$files" ] || { echo "nothing to publish"; exit 0; }
+          shopt -s nullglob
+          files=(NebulaTide*Android*.apk NebulaTide*Android*.aab)
+          [ ${#files[@]} -gt 0 ] || { echo "nothing to publish"; exit 0; }
           for i in 1 2 3; do
             gh release view "$TAG" >/dev/null 2>&1 && break
             gh release create "$TAG" --target "$GITHUB_SHA" --prerelease \
@@ -802,7 +806,7 @@ jobs:
               --notes "Build outputs for commit $GITHUB_SHA on $GITHUB_REF_NAME." 2>/dev/null && break
             sleep $((i * 5))
           done
-          gh release upload "$TAG" $files --clobber
+          gh release upload "$TAG" "${files[@]}" --clobber
       - uses: actions/upload-artifact@v4
         continue-on-error: true   # quota failures must not sink a good build
         with:
