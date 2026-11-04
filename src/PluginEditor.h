@@ -8,6 +8,8 @@
 #include "SetlistPanel.h"
 #include "Tour.h"
 #include "FirstRun.h"
+#include "SleepView.h"
+#include "MobileMedia.h"
 
 // Defined in PluginEditor.cpp; declared here so components written inline in
 // this header can use the theme colours too.
@@ -339,6 +341,48 @@ public:
         };
         addAndMakeVisible (ignoreNotesBtn);
 
+        // NIGHT page
+        headphoneStopBtn.setClickingTogglesState (true);
+        processor.stopOnHeadphonePull.store (firstrun::get ("stopOnHeadphonePull"));
+        headphoneStopBtn.setToggleState (processor.stopOnHeadphonePull.load(), juce::dontSendNotification);
+        headphoneStopBtn.onClick = [this]
+        {
+            processor.stopOnHeadphonePull.store (headphoneStopBtn.getToggleState());
+            firstrun::set ("stopOnHeadphonePull", headphoneStopBtn.getToggleState());
+        };
+        addAndMakeVisible (headphoneStopBtn);
+
+        bedtimeLabel.setText ("REMIND AT", juce::dontSendNotification);
+        bedtimeLabel.setFont (ui::labelFont (9.5f));
+        bedtimeLabel.setColour (juce::Label::textColourId, colours::textDim);
+        addAndMakeVisible (bedtimeLabel);
+        for (int mins = 20 * 60; mins <= 24 * 60; mins += 30)
+            bedtimeBox.addItem (reminders::clockText (mins % (24 * 60)), mins + 1);
+        {
+            const int saved = firstrun::getInt ("bedtimeMinutes", -1);
+            bedtimeBox.setSelectedId ((saved >= 0 ? saved : 22 * 60) + 1, juce::dontSendNotification);
+            bedtimeBtn.setToggleState (saved >= 0, juce::dontSendNotification);
+        }
+        bedtimeBtn.setClickingTogglesState (true);
+        bedtimeBtn.onClick = [this] { armBedtime(); };
+        bedtimeBox.onChange = [this] { if (bedtimeBtn.getToggleState()) armBedtime(); };
+        addAndMakeVisible (bedtimeBtn);
+        addAndMakeVisible (bedtimeBox);
+
+        nightNote.setText (
+           #if JUCE_IOS || JUCE_ANDROID
+            "SLEEP in the top bar opens the night screen: timer, wake-up, night volume, breathing guide. "
+            "The lock screen and earbuds can play and stop the pad.",
+           #else
+            "SLEEP in the top bar opens the night screen: timer, wake-up, night volume, breathing guide. "
+            "Reminders and lock-screen controls are on the phone apps.",
+           #endif
+            juce::dontSendNotification);
+        nightNote.setFont (ui::bodyFont (11.0f));
+        nightNote.setColour (juce::Label::textColourId, colours::textDim);
+        nightNote.setJustificationType (juce::Justification::topLeft);
+        addAndMakeVisible (nightNote);
+
         channelLabel.setText ("MIDI CHANNEL", juce::dontSendNotification);
         channelLabel.setFont (juce::Font (juce::FontOptions (10.0f)).withExtraKerningFactor (0.3f));
         addAndMakeVisible (channelLabel);
@@ -496,6 +540,14 @@ public:
             "2.  The slider sets how much of it is heard. The x beside it removes it.\n"
             "3.  A key the second preset does not have plays the first preset alone (marked A).\n"
             "\n"
+            "SLEEP MODE\n"
+            "1.  SLEEP in the top bar opens the night screen. Tap anywhere for the controls.\n"
+            "2.  TIMER: 15 minutes to 2 hours. The last two minutes fade out, then the pad stops.\n"
+            "3.  WAKE: a time in the morning when the pad fades back in.\n"
+            "4.  Night volume is separate from the day volume. BREATHE shows a 4-7-8 breathing guide.\n"
+            "5.  The timer keeps counting with the screen locked or during a call.\n"
+            "6.  NIGHT in Settings: stop on headphone pull, and a bedtime reminder.\n"
+            "\n"
             "MIDI LEARN\n"
             "1.  Right-click any control, or use LEARN in MIDI / INPUT.\n"
             "2.  Move the knob or press the key on the controller.\n"
@@ -517,7 +569,7 @@ public:
     // Everything used to be one long column, which meant hunting past the
     // shimmer controls to reach the sound library. Four pages, chosen down the
     // left, each holding only what belongs together.
-    enum { pageMidi = 0, pageSound, pageLibrary, pageSystem, pageHelp, numPages };
+    enum { pageMidi = 0, pageSound, pageLibrary, pageSystem, pageNight, pageHelp, numPages };
     std::function<void()> onShowTour;   // set by the editor
 
     void setPage (int p)
@@ -547,6 +599,7 @@ public:
 
         show (sys, { &licenseHeading, &licenseStatus, &deactivateBtn, &aboutBtn });
         show (page == pageHelp, { &helpText, &tourBtn });
+        show (page == pageNight, { &headphoneStopBtn, &bedtimeBtn, &bedtimeLabel, &bedtimeBox, &nightNote });
        #if ! NEBULA_REQUIRE_LICENSE
         licenseHeading.setVisible (false);
         licenseStatus.setVisible (false);
@@ -575,6 +628,20 @@ public:
     // HELP: the steps, in the same words the tour uses.
     juce::TextEditor helpText;
     juce::TextButton tourBtn { "SHOW TOUR" };
+
+    // NIGHT: what happens around sleep mode.
+    juce::ToggleButton headphoneStopBtn { "Headphones removed: stop the pad" };
+    juce::ToggleButton bedtimeBtn { "Bedtime reminder" };
+    juce::Label bedtimeLabel, nightNote;
+    juce::ComboBox bedtimeBox;
+    void armBedtime()
+    {
+        const bool on = bedtimeBtn.getToggleState();
+        const int mins = bedtimeBox.getSelectedId() > 0 ? bedtimeBox.getSelectedId() - 1 : 22 * 60;
+        firstrun::setInt ("bedtimeMinutes", on ? mins : -1);
+        if (on) reminders::schedule ("bedtime", "Bedtime", "Open Nebula Tide and set the sleep timer.", reminders::secondsUntil (mins));
+        else    reminders::cancel ("bedtime");
+    }
     // Buyers move machines; without this they have to email support to free
     // a seat (standard R10).
     juce::Label licenseHeading, licenseStatus;
@@ -770,6 +837,13 @@ private:
     juce::TextButton settingsBtn { "SETTINGS" };
     juce::TextButton studioBtn { "STUDIO" };   // the preset dashboard
     SettingsPanel settingsPanel { processor };
+
+    // Sleep mode: the header button opens the night screen and shows the
+    // time left while a timer runs.
+    juce::TextButton sleepBtn { "SLEEP" };
+    std::unique_ptr<SleepView> sleepView;
+    void showSleep (bool);
+    bool audioReleased = false;   // phones: device closed after the timer ends
 
     // First launch: the tour, and a dot on SETLIST until it has been opened.
     std::unique_ptr<TourOverlay> tour;

@@ -1544,7 +1544,87 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         buffer.applyGain (vol);
     }
 
+    // ── sleep timer ──
+    {
+        float target = 1.0f;
+        const double end = sleepEndMs.load();
+        if (end > 0.0)
+        {
+            // Wall clock, not sample count: a call or a headphone pull pauses
+            // the audio, and the timer must not pause with it.
+            const double rem = end - (double) juce::Time::currentTimeMillis();
+            if (rem <= 0.0)
+            {
+                target = 0.0f;
+                if (! sleepFired)
+                {
+                    sleepFired = true;
+                    // Stop the voices right here, so it happens even when no
+                    // editor is open to do it. A try-lock: the block is silent
+                    // already, so missing a turn costs nothing.
+                    const juce::SpinLock::ScopedTryLockType sl (voiceLock);
+                    if (sl.isLocked())
+                    {
+                        for (auto& v : voices)    v.targetGain = 0.0f;
+                        for (auto& v : auxVoices) v.targetGain = 0.0f;
+                    }
+                    currentPad.store (-1);
+                    sleepFinished.store (true);
+                }
+            }
+            else
+            {
+                sleepFired = false;
+                if (rem < 120000.0)   // the last two minutes: most of the drop near the end
+                    target = (float) std::pow (rem / 120000.0, 1.6);
+            }
+        }
+        else
+        {
+            sleepFired = false;
+        }
+
+        if (target != sleepGain)
+        {
+            // Slewed and ramped across the block, so there is never a step.
+            const float slew = juce::jmin (1.0f, (float) buffer.getNumSamples() / (0.05f * (float) juce::jmax (1.0, deviceSampleRate)));
+            const float next = sleepGain + (target - sleepGain) * slew;
+            buffer.applyGainRamp (0, buffer.getNumSamples(), sleepGain, next);
+            sleepGain = std::abs (next - target) < 1.0e-4f ? target : next;
+        }
+        else if (sleepGain < 1.0f)
+        {
+            buffer.applyGain (sleepGain);
+        }
+    }
+
+    // ── fade-in (night start) ──
+    {
+        if (const int req = fadeInRequest.exchange (0); req > 0)
+            fadeInTotal = fadeInLeft = req;
+        if (fadeInLeft > 0 && fadeInTotal > 0)
+        {
+            auto curve = [this] (int left) { const float t = 1.0f - (float) juce::jmax (0, left) / (float) fadeInTotal; return t * t; };
+            const float g0 = curve (fadeInLeft);
+            fadeInLeft -= buffer.getNumSamples();
+            buffer.applyGainRamp (0, buffer.getNumSamples(), g0, curve (fadeInLeft));
+        }
+    }
+
     outputLevel.store (buffer.getMagnitude (0, buffer.getNumSamples()));
+}
+
+void NebulaTideProcessor::setSleepTimer (int minutes)
+{
+    sleepMinutes.store (juce::jmax (0, minutes));
+    sleepEndMs.store (minutes > 0 ? (double) juce::Time::currentTimeMillis() + minutes * 60000.0 : 0.0);
+    sleepFinished.store (false);
+}
+
+double NebulaTideProcessor::sleepRemainingMs() const
+{
+    const double end = sleepEndMs.load();
+    return end > 0.0 ? juce::jmax (0.0, end - (double) juce::Time::currentTimeMillis()) : 0.0;
 }
 
 void NebulaTideProcessor::getStateInformation (juce::MemoryBlock& dest)

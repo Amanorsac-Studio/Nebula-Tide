@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(NebulaTide VERSION 2.1.0)
+project(NebulaTide VERSION 2.2.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -71,6 +71,14 @@ target_sources(NebulaTide PRIVATE
     src/PluginEditor.cpp
     src/PresetStudio.cpp
 )
+
+# iOS: lock-screen player, headphone-pull signal, night brightness, and the
+# local notifications behind the bedtime reminder and wake-up.
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    target_sources(NebulaTide PRIVATE src/MobileMedia_ios.mm)
+    target_link_libraries(NebulaTide PRIVATE "-framework MediaPlayer" "-framework AVFoundation" "-framework UserNotifications")
+    target_compile_definitions(NebulaTide PRIVATE JUCE_PUSH_NOTIFICATIONS=1)
+endif()
 
 # Optionally embed audio from /presets into the binary. Default OFF: presets
 # ship as a folder next to the app, so audio can be updated without rebuilding

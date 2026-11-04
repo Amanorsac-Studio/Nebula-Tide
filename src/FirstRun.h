@@ -21,7 +21,7 @@ inline bool get (const juce::String& key)
     return v.isObject() && (bool) v.getProperty (key, false);
 }
 
-inline void set (const juce::String& key, bool value)
+inline void setVar (const juce::String& key, const juce::var& value)
 {
     auto v = juce::JSON::parse (file());
     if (! v.isObject())
@@ -30,5 +30,15 @@ inline void set (const juce::String& key, bool value)
     file().getParentDirectory().createDirectory();
     file().replaceWithText (juce::JSON::toString (v));
 }
+
+inline void set (const juce::String& key, bool value) { setVar (key, value); }
+
+inline int getInt (const juce::String& key, int fallback = 0)
+{
+    const auto v = juce::JSON::parse (file());
+    return v.isObject() ? (int) v.getProperty (key, fallback) : fallback;
+}
+
+inline void setInt (const juce::String& key, int value) { setVar (key, value); }
 
 } // namespace firstrun

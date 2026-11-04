@@ -209,6 +209,28 @@ public:
     void applySong (const setlist::Song&, bool play = true);
     void stopAll();
 
+    // ── Sleep timer ──────────────────────────────────────────────────
+    // Counts on the wall clock, so it keeps going with the screen locked, the
+    // app in the background, or audio paused by a call. The last two minutes
+    // fade; at the end the pad stops and the editor releases the device.
+    void   setSleepTimer (int minutes);                  // 0 turns it off
+    int    getSleepMinutes() const { return sleepMinutes.load(); }
+    double sleepRemainingMs() const;                     // 0 when off
+    bool   consumeSleepFinished() { return sleepFinished.exchange (false); }
+
+    // Night: a soft start instead of a hit. Rides on top of the preset
+    // crossfade, so it works for any way the pad was started.
+    void startFadeIn (float seconds) { fadeInRequest.store (juce::roundToInt (seconds * (float) juce::jmax (1.0, deviceSampleRate))); }
+    void startLastPad()                { if (! presets.isEmpty()) selectPad (juce::jlimit (0, presets.size() - 1, lastPad.load())); }
+
+    // Headphones pulled: by default iOS/Android move the sound to the speaker.
+    // With this on the pad stops instead, so a loose plug at night stays quiet.
+    std::atomic<bool> stopOnHeadphonePull { false };
+    void headphonesPulled() { if (stopOnHeadphonePull.load()) stopAll(); }
+
+    // Wake-up: the wall-clock time to fade the last pad back in, 0 = none.
+    std::atomic<double> wakeAtMs { 0.0 };
+
     // performance input (MIDI notes / computer keyboard): play this pitch class —
     // switches key if the drone is running, otherwise starts the last pad in it
     void keyCommand (int pitchClass);
@@ -331,6 +353,14 @@ private:
     std::atomic<int> currentKey { 0 };
     std::atomic<int> lastPad { 0 };     // last selected pad, for MIDI-started playback
     std::atomic<int> blendPad { -1 };   // the second preset, or -1 for none
+
+    std::atomic<int>    sleepMinutes { 0 };
+    std::atomic<double> sleepEndMs   { 0.0 };   // wall-clock end, 0 = off
+    std::atomic<bool>   sleepFinished { false };
+    bool  sleepFired = false;                   // audio thread only
+    float sleepGain  = 1.0f;                    // audio thread only
+    std::atomic<int> fadeInRequest { 0 };       // samples; picked up by the audio thread
+    int fadeInLeft = 0, fadeInTotal = 0;        // audio thread only
     void fadeOutLayer (int layer, float seconds);   // takes voiceLock
 
     juce::Array<AuxSound> fxSounds, texSounds;

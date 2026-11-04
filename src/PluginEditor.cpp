@@ -705,6 +705,31 @@ NebulaTideEditor::NebulaTideEditor (NebulaTideProcessor& p)
     };
     addAndMakeVisible (setlistBtn);
     settingsPanel.onShowTour = [this] { startTour(); };
+
+    sleepBtn.setColour (juce::TextButton::textColourOffId, colours::textDim);
+    sleepBtn.setTooltip ("Sleep mode");
+    sleepBtn.onClick = [this] { showSleep (true); };
+    addChildComponent (sleepBtn);
+
+    sleepView = std::make_unique<SleepView> (processor);
+    sleepView->onExit = [this] { showSleep (false); };
+    addChildComponent (*sleepView);
+
+    // Phones: the lock screen and earbuds drive the pad, and a pulled plug
+    // can stop it. Only the app itself owns these, never the AUv3.
+    if (juce::JUCEApplicationBase::isStandaloneApp())
+    {
+        juce::Component::SafePointer<NebulaTideEditor> safe (this);
+        mobilemedia::Callbacks cb;
+        cb.onPlay = [safe] { if (safe != nullptr) { safe->processor.startLastPad(); safe->processor.startFadeIn (3.0f); } };
+        cb.onStop = [safe] { if (safe != nullptr) safe->processor.stopAll(); };
+        cb.onHeadphonesPulled = [safe] { if (safe != nullptr) safe->processor.headphonesPulled(); };
+        mobilemedia::init (cb);
+        reminders::setup();
+        // Re-arm the bedtime reminder: the platforms count from now, not from a clock time.
+        if (const int mins = firstrun::getInt ("bedtimeMinutes", -1); mins >= 0)
+            reminders::schedule ("bedtime", "Bedtime", "Open Nebula Tide and set the sleep timer.", reminders::secondsUntil (mins));
+    }
     setChip.setFont (ui::labelFont (10.0f));
     setChip.setColour (juce::Label::textColourId, colours::seaBright);
     setChip.setJustificationType (juce::Justification::centred);
@@ -851,6 +876,8 @@ NebulaTideEditor::NebulaTideEditor (NebulaTideProcessor& p)
 NebulaTideEditor::~NebulaTideEditor()
 {
     processor.onSetlistStep = nullptr;   // the processor outlives this window
+    if (juce::JUCEApplicationBase::isStandaloneApp())
+        mobilemedia::shutdown();
 #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
     openGL.detach();
 #endif
@@ -860,6 +887,30 @@ NebulaTideEditor::~NebulaTideEditor()
 // A click outside an open panel closes it, the way a menu closes. The
 // button that opened the panel is left alone, or its own click would reopen
 // what this just shut.
+// Sleep mode: the night screen covers everything. Day volume is put back on
+// the way out, and the phone's brightness with it.
+void NebulaTideEditor::showSleep (bool on)
+{
+    if (on == sleepView->isVisible()) return;
+    if (on)
+    {
+        settingsPanel.setVisible (false);
+        if (studio != nullptr) studio->setVisible (false);
+        if (setlistPanel != nullptr) setlistPanel->setVisible (false);
+        sleepView->setBounds (getLocalBounds());
+        sleepView->setVisible (true);
+        sleepView->toFront (true);
+        sleepView->enter();
+        mobilemedia::setScreenBrightness (0.08f);
+    }
+    else
+    {
+        sleepView->leave();
+        sleepView->setVisible (false);
+        mobilemedia::setScreenBrightness (-1.0f);
+    }
+}
+
 // The first-launch tour. Five steps: the setlist button, then the three
 // buttons inside it that build and start a set, then the blend control.
 void NebulaTideEditor::startTour()
@@ -921,6 +972,7 @@ void NebulaTideEditor::paintOverChildren (juce::Graphics& g)
 void NebulaTideEditor::mouseDown (const juce::MouseEvent& e)
 {
     if (tour != nullptr) return;           // the tour opens and closes panels itself
+    if (sleepView != nullptr && sleepView->isVisible()) return;   // the night screen owns the window
     auto* hit = e.originalComponent;
     auto closeIfOutside = [hit] (juce::Component& panel, juce::Component& toggle)
     {
@@ -1273,9 +1325,9 @@ void SettingsPanel::paint (juce::Graphics& g)
     g.drawText ("S E T T I N G S", getLocalBounds().removeFromTop (44), juce::Justification::centred);
 
     // ── the page list down the left ──
-    static const char* const navTitle[] = { "MIDI / INPUT", "SOUND SHAPING", "LIBRARY", "SYSTEM", "HELP" };
+    static const char* const navTitle[] = { "MIDI / INPUT", "SOUND SHAPING", "LIBRARY", "SYSTEM", "NIGHT", "HELP" };
     static const char* const navSub[]   = { "Control & playback", "Pad & texture",
-                                            "Sounds & content", "Devices & misc", "How to" };
+                                            "Sounds & content", "Devices & misc", "Sleep & reminders", "How to" };
 
     for (int i = 0; i < numPages; ++i)
     {
@@ -1306,7 +1358,7 @@ void SettingsPanel::paint (juce::Graphics& g)
 
     // ── the card the page sits on ──
     static const char* const cardCaption[] = { "CONTROL & PLAYBACK", "TEXTURE & EVOLUTION",
-                                               "SOUND LIBRARY", "DEVICE & ABOUT", "GUIDE" };
+                                               "SOUND LIBRARY", "DEVICE & ABOUT", "SLEEP MODE", "GUIDE" };
     const auto card = cardBounds.toFloat();
     g.setColour (juce::Colour (0xff04182a).withAlpha (0.5f));
     g.fillRoundedRectangle (card, 10.0f);
@@ -1490,6 +1542,20 @@ void SettingsPanel::resized()
             locateBtn.setBounds (r.removeFromLeft (160).reduced (0, 2));
             r.removeFromLeft (10);
             resetLocationBtn.setBounds (r.removeFromLeft (130).reduced (0, 2));
+            break;
+        }
+
+        case pageNight:
+        {
+            headphoneStopBtn.setBounds (area.removeFromTop (26));
+            area.removeFromTop (10);
+            bedtimeBtn.setBounds (area.removeFromTop (26));
+            area.removeFromTop (4);
+            auto r = area.removeFromTop (28);
+            bedtimeLabel.setBounds (r.removeFromLeft (90).withTrimmedLeft (28));
+            bedtimeBox.setBounds (r.removeFromLeft (110));
+            area.removeFromTop (16);
+            nightNote.setBounds (area.removeFromTop (60));
             break;
         }
 
@@ -1677,6 +1743,86 @@ void NebulaTideEditor::timerCallback()
     }
     setlistBtn.setColour (juce::TextButton::textColourOffId,
                           ! setlistSeen || setlistPanel->isLive() || setlistPanel->isVisible() ? colours::seaBright : colours::textDim);
+
+    // ── sleep timer ──
+    {
+        const bool playing = processor.getCurrentPadIndex() >= 0
+                          || processor.isAuxPlaying (0) || processor.isAuxPlaying (1);
+        const double rem = processor.sleepRemainingMs();
+        const bool running = rem > 0.0;
+
+        // Always there, so the timer can be set before the pad starts.
+        if (! sleepBtn.isVisible()) { sleepBtn.setVisible (true); resized(); }
+
+        if (running)
+        {
+            const int s = (int) std::ceil (rem / 1000.0);
+            const int h = s / 3600, mm = (s / 60) % 60, ss = s % 60;
+            juce::String t = h > 0 ? juce::String (h) + ":" + juce::String (mm).paddedLeft ('0', 2)
+                                   : juce::String (mm);
+            t += ":" + juce::String (ss).paddedLeft ('0', 2);
+            sleepBtn.setButtonText (t);
+            sleepBtn.setColour (juce::TextButton::textColourOffId, colours::seaBright);
+        }
+        else
+        {
+            sleepBtn.setButtonText ("SLEEP");
+            sleepBtn.setColour (juce::TextButton::textColourOffId, colours::textDim);
+        }
+
+        if (processor.consumeSleepFinished())
+        {
+            processor.stopAll();
+           #if (JUCE_IOS || JUCE_ANDROID) && JUCE_STANDALONE_APPLICATION
+            // Nothing to play: let go of the audio device, so the phone can
+            // power the audio hardware down and the battery lasts the night.
+            // Not when a wake-up is set: the open (silent) device is what
+            // keeps the app alive to fade the pad back in come morning.
+            if (auto* holder = juce::StandalonePluginHolder::getInstance(); holder != nullptr && processor.wakeAtMs.load() <= 0.0)
+            {
+                holder->deviceManager.closeAudioDevice();
+                audioReleased = true;
+            }
+           #endif
+        }
+
+        // Wake-up: fade the last pad back in at the chosen time. One shot,
+        // and only within half an hour of it, so a phone that slept through
+        // the morning does not start playing at lunch.
+        if (const double wake = processor.wakeAtMs.load(); wake > 0.0)
+        {
+            const double now = (double) juce::Time::currentTimeMillis();
+            if (now >= wake)
+            {
+                processor.wakeAtMs.store (0.0);
+                if (now < wake + 30.0 * 60000.0 && ! playing)
+                {
+                    processor.setSleepTimer (0);
+                    processor.startLastPad();
+                    processor.startFadeIn (60.0f);
+                }
+            }
+        }
+
+        // The lock screen follows the pad.
+        if (juce::JUCEApplicationBase::isStandaloneApp())
+        {
+            const auto& presets = processor.getPresets();
+            const int cur = processor.getCurrentPadIndex();
+            mobilemedia::setNowPlaying (cur >= 0 && cur < presets.size() ? presets.getReference (cur).name : juce::String ("Nebula Tide"),
+                                        cur >= 0 ? "Key of " + juce::String (keynames::display[processor.getCurrentKey()]) : "Ready",
+                                        playing);
+        }
+       #if (JUCE_IOS || JUCE_ANDROID) && JUCE_STANDALONE_APPLICATION
+        if (audioReleased && playing)
+        {
+            // Something was started again (a tap, a key, MIDI): bring the device back.
+            if (auto* holder = juce::StandalonePluginHolder::getInstance())
+                holder->deviceManager.restartLastAudioDevice();
+            audioReleased = false;
+        }
+       #endif
+    }
     if (! setlistSeen) repaint (setlistBtn.getBounds().expanded (30));   // keeps the glow breathing
 
     // ── 2.1 ──
@@ -1815,6 +1961,11 @@ void NebulaTideEditor::resized()
         header.removeFromRight (6);
         updateBtn.setBounds (header.removeFromRight (130));
     }
+    if (sleepBtn.isVisible())
+    {
+        header.removeFromRight (6);
+        sleepBtn.setBounds (header.removeFromRight (compact ? 78 : 104));
+    }
     statusLabel.setVisible (! compact);
     if (! compact)
         statusLabel.setBounds (header.removeFromRight (130));
@@ -1823,6 +1974,7 @@ void NebulaTideEditor::resized()
         juce::jmin (620, safe.getWidth() - 80), juce::jmin (620, safe.getHeight() - 100)));
     settingsPanel.toFront (false);
     if (tour != nullptr) { tour->setBounds (getLocalBounds()); tour->toFront (false); }
+    if (sleepView != nullptr && sleepView->isVisible()) { sleepView->setBounds (getLocalBounds()); sleepView->toFront (false); }
     if (setlistPanel != nullptr)
     {
         setlistPanel->setBounds (safe.withSizeKeepingCentre (

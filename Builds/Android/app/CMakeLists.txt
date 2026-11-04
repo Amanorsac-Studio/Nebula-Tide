@@ -51,6 +51,7 @@ add_library( ${BINARY_NAME}
     "../../../src/PresetStudio.cpp"
     "../../../src/PresetStudio.h"
     "../../../src/NtLibrary.h"
+    "../../../src/MobileMedia_android.cpp"
     "../../../assets/logo.png"
     "../../../build/_deps/juce-src/modules/juce_audio_basics/audio_play_head/juce_AudioPlayHead.cpp"
     "../../../build/_deps/juce-src/modules/juce_audio_basics/audio_play_head/juce_AudioPlayHead.h"
