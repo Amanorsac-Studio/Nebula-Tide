@@ -91,9 +91,12 @@ void setNowPlaying (const juce::String& title, const juce::String& subtitle, boo
     if (title == lastTitle && subtitle == lastSubtitle && playing == lastPlaying) return;
     lastTitle = title; lastSubtitle = subtitle; lastPlaying = playing;
 
+    // juce::String -> NSString via the public UTF-8 accessor; the JUCE
+    // juceStringToNS helper is internal to the framework and not visible here.
+    auto toNS = [] (const juce::String& s) { return [NSString stringWithUTF8String: s.toRawUTF8()]; };
     auto* info = [NSMutableDictionary dictionary];
-    info[MPMediaItemPropertyTitle]  = juce::juceStringToNS (title.isEmpty() ? juce::String ("Nebula Tide") : title);
-    info[MPMediaItemPropertyArtist] = juce::juceStringToNS (subtitle);
+    info[MPMediaItemPropertyTitle]  = toNS (title.isEmpty() ? juce::String ("Nebula Tide") : title);
+    info[MPMediaItemPropertyArtist] = toNS (subtitle);
     info[MPNowPlayingInfoPropertyIsLiveStream] = @YES;
     info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? @1.0 : @0.0;
     [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = info;
