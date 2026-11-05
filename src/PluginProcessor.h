@@ -1,8 +1,11 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "Setlist.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include "NtLibrary.h"
+#include "Shimmer.h"
+#include "License/LicenseClient.h"
 
 // ── Seamless looping ──────────────────────────────────────────────────────
 // Instead of jumping from the last sample back to the first (audible "snap"),
@@ -30,8 +33,18 @@ struct PadVoice
     float  targetGain = 0.0f;       // where the crossfade is heading
     bool   active = false;
 
+    // Which preset this voice belongs to when two are blended: 0 is the main
+    // preset, 1 the second. Each layer owns two voice slots, so a key change
+    // can crossfade both presets at once.
+    int    layer = 0;
+    // How fast this voice's own fade runs, per sample, fixed when the voice
+    // is started or told to fade out, so changing the crossfade knob mid-fade
+    // does not jerk a fade already under way. 0 falls back to the crossfade
+    // rate passed to render().
+    float  rate = 0.0f;
+
     void render (juce::AudioBuffer<float>& out, int numSamples,
-                 double deviceSampleRate, float fadePerSample);
+                 double deviceSampleRate, float fadePerSample, float layerGain = 1.0f);
 };
 
 // A single audio source: either a file on disk or an embedded binary resource.
@@ -56,6 +69,10 @@ struct PresetGroup
     int   rType = 2;            // 0 room, 1 plate, 2 hall
     float rMix = 0.4f, rSize = 0.85f, rDamp = 0.45f;
     juce::String defaultFx, defaultTex;   // filenames of default star sounds
+    // Made by the person using the app, in their own folder, as plain audio.
+    // Only these can be edited or deleted from the Studio dashboard; the
+    // shipped library is read-only and stays inside the encrypted container.
+    bool isUser = false;
     bool hasKey (int k) const { return k >= 0 && k < 12 && keys[k].isValid(); }
     int firstAvailableKey() const
     {
@@ -129,12 +146,43 @@ public:
     void reloadLibrary();                       // rescan after installing (message thread)
     static juce::File userLibraryDir();         // per-user writable presets folder
 
+    // ── User content (v2) ────────────────────────────────────────────
+    // Presets people build themselves. Kept deliberately apart from the
+    // shipped library: plain audio in a folder they own, so it is theirs to
+    // move, back up and delete. Nothing here is encrypted — there is nothing
+    // of ours in it to protect.
+    static juce::File userContentDir();
+    // The name a preset is actually saved under: trimmed, filesystem-safe,
+    // at most 48 characters. Studio shows this rather than what was typed.
+    static juce::String cleanPresetName (const juce::String& raw);
+    struct UserSlot { int key = 0; juce::File file; };
+    // Copies the chosen audio into the user folder and rewrites the manifest.
+    juce::Result saveUserPreset (const juce::String& name, juce::Colour colour,
+                                 const juce::Array<UserSlot>& slots,
+                                 int reverbType, float rMix, float rSize, float rDamp,
+                                 const juce::String& defaultFx = {},
+                                 const juce::String& defaultTex = {});
+    juce::Result deleteUserPreset (const juce::String& name);
+    juce::Result importAuxSound (int cat, const juce::File& source);   // 0 fx, 1 texture
+    juce::Result deleteAuxSound (int cat, const juce::String& name);
+    static bool isUserAux (const AuxSound& s);
+
     // Sounds always ship INSIDE the app — nothing is ever downloaded after install.
     // Android: the library is packed into the APK's assets and copied out into
     // userLibraryDir() on first launch (background thread; progress 0..1).
     bool installBundledLibrary (std::function<void (double)> progress);
     bool installBundledLooseFiles (std::function<void (double)> progress);
     static juce::String librarySearchReport();   // diagnostics for the "not found" panel
+
+    // ── Where the sounds live ────────────────────────────────────────
+    // An install can fail to write the shared folder - permissions, disk
+    // space, antivirus - and the app then opens with nothing and no way
+    // forward. A remembered path fixes that without a reinstall, and also
+    // lets people keep 264 MB on a second drive.
+    static juce::File userChosenLibraryDir();
+    static void setUserChosenLibraryDir (const juce::File& dir);
+    static juce::File currentLibraryFile();      // the .ntlib actually in use
+    static juce::File defaultLibraryDir();       // where the installer puts it
 
     // Version notice only — a few hundred bytes, once per launch, never any
     // content. No connection = no check; the app is fully functional offline.
@@ -146,7 +194,42 @@ public:
     int  getCurrentKey() const      { return currentKey.load(); }
     void selectPad (int index);         // crossfades into the chosen pad (current key)
     void selectKey (int keyIndex);      // crossfades current pad into a new key
+
+    // ── Blend: a second preset under the same keys ───────────────────
+    // The "blend" parameter sets how much of it is heard. Keys the second
+    // preset does not have play the main preset on its own.
+    int  getBlendPadIndex() const { return blendPad.load(); }
+    void setBlendPad (int index);       // -1 removes it
+
+    // ── Setlist ──────────────────────────────────────────────────────
+    // A footswitch or button steps the set; the editor owns the list and
+    // hears about steps here, on the message thread.
+    std::function<void (int direction)> onSetlistStep;
+    // play = false only arms the song: the pad starts on the next key or tap.
+    void applySong (const setlist::Song&, bool play = true);
     void stopAll();
+
+    // ── Sleep timer ──────────────────────────────────────────────────
+    // Counts on the wall clock, so it keeps going with the screen locked, the
+    // app in the background, or audio paused by a call. The last two minutes
+    // fade; at the end the pad stops and the editor releases the device.
+    void   setSleepTimer (int minutes);                  // 0 turns it off
+    int    getSleepMinutes() const { return sleepMinutes.load(); }
+    double sleepRemainingMs() const;                     // 0 when off
+    bool   consumeSleepFinished() { return sleepFinished.exchange (false); }
+
+    // Night: a soft start instead of a hit. Rides on top of the preset
+    // crossfade, so it works for any way the pad was started.
+    void startFadeIn (float seconds) { fadeInRequest.store (juce::roundToInt (seconds * (float) juce::jmax (1.0, deviceSampleRate))); }
+    void startLastPad()                { if (! presets.isEmpty()) selectPad (juce::jlimit (0, presets.size() - 1, lastPad.load())); }
+
+    // Headphones pulled: by default iOS/Android move the sound to the speaker.
+    // With this on the pad stops instead, so a loose plug at night stays quiet.
+    std::atomic<bool> stopOnHeadphonePull { false };
+    void headphonesPulled() { if (stopOnHeadphonePull.load()) stopAll(); }
+
+    // Wake-up: the wall-clock time to fade the last pad back in, 0 = none.
+    std::atomic<double> wakeAtMs { 0.0 };
 
     // performance input (MIDI notes / computer keyboard): play this pitch class —
     // switches key if the drone is running, otherwise starts the last pad in it
@@ -159,11 +242,38 @@ public:
     std::atomic<bool> noteGate { false };
     std::atomic<bool> showKeyboard { false };   // zoned keyboard strip visible (UI pref, persisted)
 
+    // ── Playing a keyboard that is not meant for us ──────────────────
+    // The note zones below sit in normal playing range, so a player whose
+    // stage piano is feeding Nebula Tide alongside its own sounds keeps
+    // triggering keys and FX just by playing. A customer hit exactly that:
+    // a mapped volume fader worked, but the effects changed under her hands.
+    //
+    //   ignoreNotes   notes stop driving keys, FX and textures altogether.
+    //                 Learned mappings still answer - they were asked for -
+    //                 as does the aux channel, which hosts' MIDI clips use.
+    //   listenChannel 0 listens on every channel; 1..16 listens on that one
+    //                 alone, so one keyboard can own Nebula Tide while the
+    //                 rest of the rig plays on. The aux channel is never
+    //                 filtered out, or dragged MIDI clips would stop working.
+    std::atomic<bool> ignoreNotes { false };
+    std::atomic<int>  listenChannel { 0 };   // learned controls and everything not below
+
+    // One keyboard split three ways: each zone can answer on its own channel,
+    // so the lower octave on channel 2 fires FX while the middle on channel 1
+    // changes keys, with nothing crossing over. 0 follows listenChannel.
+    std::atomic<int>  keysChannel { 0 }, fxChannel { 0 }, texChannel { 0 };
+
     // ── Key zones (Kontakt-style keyboard layout) ──
     //   FX       C2..B2  (36..47)  one note per FX sound
     //   KEYS     C3..B4  (48..71)  pitch class = musical key
     //   TEXTURES C5..B5  (72..83)  one note per texture
     enum { fxZoneLo = 36, fxZoneHi = 47, keyZoneLo = 48, keyZoneHi = 71, texZoneLo = 72, texZoneHi = 83 };
+
+    // FX and textures also answer on a channel of their own, in both modes.
+    // The note zones sit inside normal playing range, so once chord mode hands
+    // the keyboard over to chords there has to be a route nothing can collide
+    // with — this is it, and it is what dragged MIDI clips are written to.
+    static constexpr int auxMidiChannel = 16;
     static int zoneOf (int note)   // 0 fx, 1 keys, 2 textures, -1 none
     {
         if (note >= fxZoneLo  && note <= fxZoneHi)  return 0;
@@ -173,6 +283,9 @@ public:
     }
     int  lastNoteOn() const  { return lastNote.load(); }   // for the on-screen keyboard
     std::atomic<bool> heldKeys[128] {};                     // currently held MIDI notes
+
+    // Host tempo, captured for the drag-to-timeline MIDI clip.
+    std::atomic<double> hostBpm { 120.0 };
 
     // sets the size/damp parameter defaults for a reverb category
     void applyReverbPreset (ReverbType type);
@@ -193,8 +306,11 @@ public:
 
     // ── MIDI mapping + learn ─────────────────────────────────────────
     // Actions 0-5 are continuous (parameters), 6-12 are core commands,
-    // 13 = pad play/stop, 14-25 = keys C..B, 26-33 = select preset 1..8.
-    enum { numMidiActions = 34 };
+    // 13 = pad play/stop, 14-25 = keys C..B, 26-33 = select preset 1..8,
+    // 34-35 = shimmer (v2), 36-37 = FX and texture volume, 38 = blend,
+    // 39-40 = setlist next / back. New actions are appended so saved v1 maps
+    // still load.
+    enum { numMidiActions = 41 };
     static const char* midiActionName (int action);
     juce::String bindingText (int action) const;   // "CC 7", "Note C1", "—"
     void startLearn (int action)   { learnTarget.store (action); }
@@ -202,12 +318,21 @@ public:
     int  learningAction() const    { return learnTarget.load(); }
     void clearBinding (int action) { if (action >= 0 && action < numMidiActions) binding[action].store (0); }
 
+    // One client per instance, but one device id, key and proof on disk, so a
+    // machine uses one seat however many plugin windows are open (standard R11).
+    amanorsacstudio::LicenseClient license;
+
     juce::AudioProcessorValueTreeState apvts;
 
 private:
     void scanPresets();
     void applyManifest();
-    void startSource (const PresetSource&);
+    void scanUserContent();
+    void writeUserManifest();
+    // layer 0 is the main preset, 1 the blended second. seconds < 0 means the
+    // crossfade setting.
+    void startSource (const PresetSource&, int layer = 0, float seconds = -1.0f);
+    float fadeSecondsFor (const char* paramId) const;
     juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
     juce::AudioFormatManager formatManager;
@@ -219,12 +344,24 @@ private:
     juce::AudioFormatReader* createReaderFor (const AuxSound&);
     static juce::Array<juce::File> findLibraryFiles();
 
-    static constexpr int maxVoices = 2;
+    // Two slots per layer: the main preset and, when one is blended in, the
+    // second. A key change crossfades inside each layer.
+    static constexpr int maxVoices = 4;
     PadVoice voices[maxVoices];
     int nextVoice = 0;
     std::atomic<int> currentPad { -1 };
     std::atomic<int> currentKey { 0 };
     std::atomic<int> lastPad { 0 };     // last selected pad, for MIDI-started playback
+    std::atomic<int> blendPad { -1 };   // the second preset, or -1 for none
+
+    std::atomic<int>    sleepMinutes { 0 };
+    std::atomic<double> sleepEndMs   { 0.0 };   // wall-clock end, 0 = off
+    std::atomic<bool>   sleepFinished { false };
+    bool  sleepFired = false;                   // audio thread only
+    float sleepGain  = 1.0f;                    // audio thread only
+    std::atomic<int> fadeInRequest { 0 };       // samples; picked up by the audio thread
+    int fadeInLeft = 0, fadeInTotal = 0;        // audio thread only
+    void fadeOutLayer (int layer, float seconds);   // takes voiceLock
 
     juce::Array<AuxSound> fxSounds, texSounds;
     AuxVoice auxVoices[2];
@@ -232,12 +369,15 @@ private:
 
     juce::SpinLock voiceLock;
     juce::Reverb reverb;
+    shimmer::Engine shimmerFx;          // v2 — bypassed entirely when amount is 0
+    juce::AudioBuffer<float> dryBuf, wetBuf, shimReturn, shimSource, prevTail;
+    juce::SmoothedValue<float> dryGainSm, wetGainSm;   // match juce::Reverb's 10 ms ramp
     double deviceSampleRate = 44100.0;
 
     // Audio decodes happen on this worker so the UI never freezes; generation
     // counters discard stale loads when the user clicks faster than disk reads.
     juce::ThreadPool loadPool { 1 };
-    std::atomic<int> padLoadGen { 0 }, auxLoadGen[2] { { 0 }, { 0 } };
+    std::atomic<int> padLoadGen { 0 }, blendLoadGen { 0 }, auxLoadGen[2] { { 0 }, { 0 } };
     std::atomic<bool> offlineMode { false };     // host is bouncing: work synchronously
     std::atomic<int> pendingRestorePad { -1 };   // state restore for offline instances
 
