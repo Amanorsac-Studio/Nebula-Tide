@@ -142,6 +142,92 @@ target_link_libraries(NebulaTide PRIVATE
     juce::juce_recommended_warning_flags
 )
 
+# ── Nebula Tide X ────────────────────────────────────────────────────
+# A separate variation of Nebula Tide 2 with a new screen, a loop player,
+# scenes, a metronome and a mixer with its own outputs. It is its own
+# product with its own name, bundle id and plugin code, so it installs beside
+# V2 and a DAW never mistakes one for the other. Off by default, so V2
+# builds are exactly what they were. Build with -DNEBULA_BUILD_X=ON.
+option(NEBULA_BUILD_X "Also build Nebula Tide X" OFF)
+if(NEBULA_BUILD_X)
+    set(NEBULA_X_VERSION "1.0.0" CACHE STRING "Nebula Tide X version")
+    juce_add_plugin(NebulaTideX
+        VERSION "${NEBULA_X_VERSION}"
+        BUILD_VERSION "${NEBULA_X_VERSION}"
+        COMPANY_NAME "NebulaTide"
+        PRODUCT_NAME "Nebula Tide X"
+        BUNDLE_ID com.amanorsac.nebulatidex
+        PLUGIN_MANUFACTURER_CODE Nblt
+        PLUGIN_CODE Ntx1
+        ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/logo.png"
+        FORMATS ${NEBULA_FORMATS}
+        IS_SYNTH TRUE
+        NEEDS_MIDI_INPUT TRUE
+        NEEDS_MIDI_OUTPUT FALSE
+        COPY_PLUGIN_AFTER_BUILD FALSE
+        TARGETED_DEVICE_FAMILY "1,2"
+        IPAD_SCREEN_ORIENTATIONS   UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        IPHONE_SCREEN_ORIENTATIONS UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        REQUIRES_FULL_SCREEN TRUE
+        STATUS_BAR_HIDDEN TRUE
+        BACKGROUND_AUDIO_ENABLED TRUE
+        PLIST_TO_MERGE "${CMAKE_CURRENT_SOURCE_DIR}/ios/Info-extra.plist"
+    )
+    target_sources(NebulaTideX PRIVATE
+        src/PluginProcessor.cpp
+        src/PluginEditor.cpp
+        src/PresetStudio.cpp
+        src/x/XProcessor.cpp
+        src/x/XEditor.cpp
+    )
+    if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        target_sources(NebulaTideX PRIVATE src/MobileMedia_ios.mm)
+        target_link_libraries(NebulaTideX PRIVATE "-framework MediaPlayer" "-framework AVFoundation" "-framework UserNotifications")
+        target_compile_definitions(NebulaTideX PRIVATE JUCE_PUSH_NOTIFICATIONS=1)
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/NebulaTide.ntlib")
+            foreach(tgt NebulaTideX_Standalone NebulaTideX_AUv3)
+                if(TARGET ${tgt})
+                    target_sources(${tgt} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/NebulaTide.ntlib")
+                endif()
+            endforeach()
+        endif()
+    endif()
+
+    # The 10 loops that ship inside the app.
+    file(GLOB NEBULA_X_LOOPS CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/loops/*.ogg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/loops/*.wav"
+        "${CMAKE_CURRENT_SOURCE_DIR}/loops/manifest.json")
+    juce_add_binary_data(NebulaTideXLoops HEADER_NAME XLoopData.h NAMESPACE XLoopData SOURCES ${NEBULA_X_LOOPS})
+
+    # X has no product on the licence server yet, so it runs without a key
+    # until one exists. Turn this on once it does.
+    option(NEBULA_X_REQUIRE_LICENSE "Require a license key for Nebula Tide X" OFF)
+
+    target_compile_definitions(NebulaTideX PRIVATE
+        NEBULA_X=1
+        NEBULA_HAS_EMBEDDED_PRESETS=0
+        NEBULA_REQUIRE_LICENSE=$<BOOL:${NEBULA_X_REQUIRE_LICENSE}>
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_VST3_CAN_REPLACE_VST2=0
+        JUCE_USE_MP3AUDIOFORMAT=1
+        JUCE_USE_OGGVORBIS=1
+        NEBULA_BETA_EXPIRY="${NEBULA_BETA_EXPIRY}"
+        NEBULA_VERSION="${NEBULA_X_VERSION}"
+    )
+    target_link_libraries(NebulaTideX PRIVATE
+        NebulaTideXLoops
+        juce::juce_cryptography
+        juce::juce_audio_utils
+        juce::juce_dsp
+        juce::juce_opengl
+        PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags
+    )
+endif()
+
 # ── NebulaConvert: CLI audio→FLAC converter used by Nebula Forge ──
 juce_add_console_app(NebulaConvert PRODUCT_NAME "NebulaConvert")
 target_sources(NebulaConvert PRIVATE tools/convert/main.cpp)

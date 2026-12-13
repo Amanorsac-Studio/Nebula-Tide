@@ -1,0 +1,85 @@
+{
+ "note": "Stand-in loops synthesised for Nebula Tide X. Replace with the real 10.",
+ "loops": [
+  {
+   "file": "01 Worship Kick and Shaker - 72 BPM - 4-4.ogg",
+   "name": "Worship Kick and Shaker",
+   "bpm": 72,
+   "bars": 2,
+   "timeSig": "4/4",
+   "key": ""
+  },
+  {
+   "file": "02 African Praise Groove - 124 BPM - 4-4.ogg",
+   "name": "African Praise Groove",
+   "bpm": 124,
+   "bars": 2,
+   "timeSig": "4/4",
+   "key": ""
+  },
+  {
+   "file": "03 Six Eight Praise - 85 BPM - 6-8.ogg",
+   "name": "Six Eight Praise",
+   "bpm": 85,
+   "bars": 2,
+   "timeSig": "6/8",
+   "key": ""
+  },
+  {
+   "file": "04 Build Up Toms - 100 BPM - 4-4.ogg",
+   "name": "Build Up Toms",
+   "bpm": 100,
+   "bars": 2,
+   "timeSig": "4/4",
+   "key": ""
+  },
+  {
+   "file": "05 Ride Swell - 80 BPM - 4-4.ogg",
+   "name": "Ride Swell",
+   "bpm": 80,
+   "bars": 2,
+   "timeSig": "4/4",
+   "key": ""
+  },
+  {
+   "file": "06 Four on the Floor - 128 BPM - 4-4.ogg",
+   "name": "Four on the Floor",
+   "bpm": 128,
+   "bars": 2,
+   "timeSig": "4/4",
+   "key": ""
+  },
+  {
+   "file": "07 Rim Groove - 90 BPM - 4-4.ogg",
+   "name": "Rim Groove",
+   "bpm": 90,
+   "bars": 2,
+   "timeSig": "4/4",
+   "key": ""
+  },
+  {
+   "file": "08 Waltz Groove - 96 BPM - 3-4.ogg",
+   "name": "Waltz Groove",
+   "bpm": 96,
+   "bars": 4,
+   "timeSig": "3/4",
+   "key": ""
+  },
+  {
+   "file": "09 Build Pad Loop - 129 BPM - 4-4.ogg",
+   "name": "Build Pad Loop",
+   "bpm": 129,
+   "bars": 8,
+   "timeSig": "4/4",
+   "key": "G"
+  },
+  {
+   "file": "10 Ambient Pulse - 68 BPM - 4-4.ogg",
+   "name": "Ambient Pulse",
+   "bpm": 68,
+   "bars": 2,
+   "timeSig": "4/4",
+   "key": "D"
+  }
+ ]
+}

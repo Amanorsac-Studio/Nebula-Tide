@@ -805,6 +805,16 @@ public:
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
 
+    // Nebula Tide X shows this screen inside its own window. A GPU surface on
+    // a nested screen can swallow mouse clicks, so X turns it off there.
+    // Nebula Tide 2's own window never calls this.
+    void stopGpuRendering()
+    {
+       #if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+        openGL.detach();
+       #endif
+    }
+
 private:
     void timerCallback() override;
     void rebuildPads();

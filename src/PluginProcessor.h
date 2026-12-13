@@ -324,6 +324,14 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
+protected:
+    // Used by Nebula Tide X only; V2 never sets either.
+    explicit NebulaTideProcessor (const BusesProperties&);
+    // When set, the FX and texture stars render here instead of into the pad
+    // output, so X can give them a mixer strip of their own. The buffer must
+    // be at least as long as the block.
+    juce::AudioBuffer<float>* auxRenderTarget = nullptr;
+
 private:
     void scanPresets();
     void applyManifest();

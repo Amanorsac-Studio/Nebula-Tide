@@ -344,7 +344,14 @@ juce::String NebulaTideProcessor::librarySearchReport()
 
 //==============================================================================
 NebulaTideProcessor::NebulaTideProcessor()
-    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+    : NebulaTideProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+{
+}
+
+// Nebula Tide X passes its own outputs (a stereo out per mixer strip); V2
+// always comes through the constructor above with the one stereo output.
+NebulaTideProcessor::NebulaTideProcessor (const BusesProperties& buses)
+    : AudioProcessor (buses),
       apvts (*this, nullptr, "params", createLayout())
 {
     formatManager.registerBasicFormats();
@@ -1525,7 +1532,8 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         const juce::SpinLock::ScopedTryLockType sl (voiceLock);
         if (sl.isLocked())
             for (auto& v : auxVoices)
-                v.render (buffer, buffer.getNumSamples(), deviceSampleRate, fadePerSample);
+                v.render (auxRenderTarget != nullptr ? *auxRenderTarget : buffer,
+                          buffer.getNumSamples(), deviceSampleRate, fadePerSample);
     }
 
     // ── pan + volume (constant-power pan) ──
@@ -1717,10 +1725,12 @@ juce::AudioProcessorEditor* NebulaTideProcessor::createEditor()
     return new NebulaTideEditor (*this);
 }
 
+#if ! NEBULA_X   // Nebula Tide X makes its own processor (src/x/XProcessor.cpp)
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new NebulaTideProcessor();
 }
+#endif
 
 //==============================================================================
 // â”€â”€ User content â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
