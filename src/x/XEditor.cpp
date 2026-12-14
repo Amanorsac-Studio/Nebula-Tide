@@ -453,8 +453,10 @@ NebulaTideXEditor::NebulaTideXEditor (NebulaTideXProcessor& p)
         for (int i = 0; i < NebulaTideXProcessor::numScenes; ++i)
             m.addItem (i + 1, proc.getScene (i).name + (proc.getScene (i).saved ? "  (replace)" : ""));
         m.setLookAndFeel (&lnf);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&saveSceneBtn),
-                         [safe = juce::Component::SafePointer<NebulaTideXEditor> (this)] (int r)
+        // named first: MSVC misreads `this` in an init-capture nested inside another lambda
+        juce::Component::SafePointer<NebulaTideXEditor> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&saveSceneBtn),
+                         [safe] (int r)
                          { if (safe != nullptr && r > 0) { safe->proc.saveScene (r - 1); safe->repaint(); } });
     };
 
