@@ -84,7 +84,16 @@ void NebulaTideXProcessor::scanLoops()
                         info.beatUnit    = juce::jmax (1, ts.fromFirstOccurrenceOf ("/", false, false).getIntValue());
                     }
                 }
-        juce::ignoreUnused (bars);
+        if (! bars)
+        {
+            // Bars from the audio's own length, so the loop plays at its speed.
+            int size = 0;
+            if (auto* d = XLoopData::getNamedResource (XLoopData::namedResourceList[i], size))
+                if (std::unique_ptr<juce::AudioFormatReader> r { loopFormats.createReaderFor (
+                        std::make_unique<juce::MemoryInputStream> (d, (size_t) size, false)) })
+                    ntx::fitBars (info, (double) r->lengthInSamples / juce::jmax (1.0, r->sampleRate),
+                                  fn.containsIgnoreCase ("bpm"));
+        }
         info.builtIn = true;
         info.builtInIndex = i;
         loops.add (info);

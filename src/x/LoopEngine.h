@@ -125,7 +125,19 @@ inline void fitBars (LoopInfo& info, double seconds, bool tempoKnown)
     const double qpb = info.quartersPerBar();
     if (tempoKnown)
     {
-        info.bars = juce::jmax (1, juce::roundToInt (seconds * info.bpm / 60.0 / qpb));
+        // The tempo in a name counts quarter notes. A compound-meter loop
+        // (6/8, 9/8, 12/8) may count dotted quarters or eighths instead, so
+        // when quarters don't give whole bars, try those and convert the
+        // tempo to quarters so playback speed stays right.
+        const double beats = seconds * info.bpm / 60.0;
+        auto whole = [] (double b) { return b >= 0.95 && std::abs (b - std::round (b)) < 0.05; };
+        double bars = beats / qpb;
+        if (! whole (bars) && info.beatUnit == 8 && info.beatsPerBar % 3 == 0)
+        {
+            if (whole (beats * 1.5 / qpb))      { bars = beats * 1.5 / qpb; info.bpm *= 1.5; }
+            else if (whole (beats * 0.5 / qpb)) { bars = beats * 0.5 / qpb; info.bpm *= 0.5; }
+        }
+        info.bars = juce::jmax (1, juce::roundToInt (bars));
         return;
     }
     double best = 1.0e9;
