@@ -8,7 +8,7 @@ The files here are the 72 JM Loops (WAV). A file named like
 signature are read from the name.
 
 Note: the app shows only the first `builtInLoopCount` loops (sorted by file
-name). That constant is in `src/x/XProcessor.h` and is currently 10.
+name). That constant is in `src/x/XProcessor.h` and is currently 72; raise it when adding more loops.
 
 Manifest fields: `file`, `name`, `bpm`, `bars`, `timeSig` ("4/4", "6/8"),
 `key` (optional, e.g. "G").

@@ -59,7 +59,7 @@ public:
     std::atomic<bool> countIn { false };
 
     // ── Loops ────────────────────────────────────────────────────────
-    static constexpr int builtInLoopCount = 10;
+    static constexpr int builtInLoopCount = 72;
     const juce::Array<ntx::LoopInfo>& getLoops() const { return loops; }
     int  getSelectedLoop() const { return selectedLoop; }
     void selectLoop (int index);                // queues it for the next bar if one is playing

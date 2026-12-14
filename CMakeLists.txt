@@ -193,7 +193,7 @@ if(NEBULA_BUILD_X)
         endif()
     endif()
 
-    # The 10 loops that ship inside the app.
+    # The loops that ship inside the app.
     file(GLOB NEBULA_X_LOOPS CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/loops/*.ogg"
         "${CMAKE_CURRENT_SOURCE_DIR}/loops/*.wav"

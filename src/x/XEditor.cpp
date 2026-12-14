@@ -984,7 +984,7 @@ void NebulaTideXEditor::showMenu()
             case 9:
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Nebula Tide X",
                     "Version " JucePlugin_VersionString "\n\n"
-                    "Drone pads in every key, 10 loops that follow your tempo, scenes, and a mixer with its own output "
+                    "Drone pads in every key, 72 loops that follow your tempo, scenes, and a mixer with its own output "
                     "for pads, loops, FX and the click.\n\nAmanorsac Studio");
                 break;
             default: break;
