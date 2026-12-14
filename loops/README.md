@@ -1,12 +1,14 @@
 # Nebula Tide X built-in loops
 
-The 10 loops that ship inside Nebula Tide X. They are compiled into the app
+The loops that ship inside Nebula Tide X. They are compiled into the app
 (see `NEBULA_BUILD_X` in CMakeLists.txt), so nothing is downloaded.
 
-The files here now are **stand-ins** synthesised for the first build. Replace
-them with the real 10 by dropping new files in and updating `manifest.json`.
-A file named like `Name - 124 BPM - 4-4.ogg` needs no manifest entry: the
-tempo and time signature are read from the name.
+The files here are the 72 JM Loops (WAV). A file named like
+`Name - 124 BPM - 4-4.wav` needs no manifest entry: the tempo and time
+signature are read from the name.
+
+Note: the app shows only the first `builtInLoopCount` loops (sorted by file
+name). That constant is in `src/x/XProcessor.h` and is currently 10.
 
 Manifest fields: `file`, `name`, `bpm`, `bars`, `timeSig` ("4/4", "6/8"),
 `key` (optional, e.g. "G").
