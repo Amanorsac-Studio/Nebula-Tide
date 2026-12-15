@@ -92,6 +92,8 @@ struct AuxSound
     juce::String name;
     juce::File file;
     juce::String libEntry;
+    const char* data = nullptr;   // compiled into the app (Nebula Tide X's built-in FX)
+    int dataSize = 0;
 };
 
 // One-shot player for FX/textures: plays once, or loops while looping is on.

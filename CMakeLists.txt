@@ -200,6 +200,13 @@ if(NEBULA_BUILD_X)
         "${CMAKE_CURRENT_SOURCE_DIR}/loops/manifest.json")
     juce_add_binary_data(NebulaTideXLoops HEADER_NAME XLoopData.h NAMESPACE XLoopData SOURCES ${NEBULA_X_LOOPS})
 
+    # The one-shot FX (risers, drops, impacts) that ship inside the app.
+    file(GLOB NEBULA_X_FX CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/fx/*.flac"
+        "${CMAKE_CURRENT_SOURCE_DIR}/fx/*.wav"
+        "${CMAKE_CURRENT_SOURCE_DIR}/fx/*.ogg")
+    juce_add_binary_data(NebulaTideXFx HEADER_NAME XFxData.h NAMESPACE XFxData SOURCES ${NEBULA_X_FX})
+
     # X has no product on the licence server yet, so it runs without a key
     # until one exists. Turn this on once it does.
     option(NEBULA_X_REQUIRE_LICENSE "Require a license key for Nebula Tide X" OFF)
@@ -218,6 +225,7 @@ if(NEBULA_BUILD_X)
     )
     target_link_libraries(NebulaTideX PRIVATE
         NebulaTideXLoops
+        NebulaTideXFx
         juce::juce_cryptography
         juce::juce_audio_utils
         juce::juce_dsp
