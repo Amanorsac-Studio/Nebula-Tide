@@ -115,14 +115,22 @@ jobs:
 
           # Left to itself the installer "updates" any copy of the app it finds
           # elsewhere on the disk instead of putting one in Applications.
+          # Not every kind of bundle has both settings: change those that are there.
           pkgbuild --analyze --root pkgroot parts.plist
+          plutil -p parts.plist
           i=0
           while /usr/libexec/PlistBuddy -c "Print :$i" parts.plist > /dev/null 2>&1; do
-            /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" parts.plist
-            /usr/libexec/PlistBuddy -c "Set :$i:BundleIsVersionChecked false" parts.plist
+            for k in BundleIsRelocatable BundleIsVersionChecked; do
+              if /usr/libexec/PlistBuddy -c "Print :$i:$k" parts.plist > /dev/null 2>&1; then
+                /usr/libexec/PlistBuddy -c "Set :$i:$k false" parts.plist
+              fi
+            done
             i=$((i + 1))
           done
           echo "$i bundles"; [ "$i" -ge 3 ]
+          if /usr/libexec/PlistBuddy -c Print parts.plist | grep -Eq '(BundleIsRelocatable|BundleIsVersionChecked) = true'; then
+            echo "::error::a bundle is still relocatable or version checked"; exit 1
+          fi
           pkgbuild --root pkgroot --component-plist parts.plist --identifier com.amanorsac.nebulatidex.pkg \
                    --version "$V" --install-location / --sign "$PKG_ID" --timestamp "dist/NebulaTideX-$V-macOS.pkg"
           ls -lh dist
