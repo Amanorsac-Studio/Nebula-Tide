@@ -1,0 +1,48 @@
+// Generated from src/x/XLoopFiles.h.in when NEBULA_X_LOOP_FILES is on (macOS).
+// The same names as the header juce_add_binary_data makes, but the loops are
+// files that the installer puts in one place. Built in, a Mac would hold them
+// six times: for two kinds of processor, in the app, the VST3 and the AU.
+#pragma once
+#include <memory>
+#include <vector>
+
+namespace XLoopData
+{
+    static const char* originalFilenames[] = { @NEBULA_X_LOOP_NAMES@ };
+    static const char** namedResourceList = originalFilenames;
+    const int namedResourceListSize = (int) (sizeof (originalFilenames) / sizeof (originalFilenames[0]));
+
+    // Beside the program first (a build that was never installed), then where the installer puts them.
+    inline juce::File fileFor (const juce::String& name)
+    {
+        const auto program = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory();
+        auto common = juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory);
+       #if JUCE_MAC
+        common = common.getChildFile ("Application Support");
+       #endif
+        for (auto& dir : { program.getChildFile ("Loops"), program.getSiblingFile ("Resources").getChildFile ("Loops"),
+                           common.getChildFile ("Nebula Tide X").getChildFile ("Loops") })
+            if (dir.getChildFile (name).existsAsFile()) return dir.getChildFile (name);
+        return {};
+    }
+
+    // What it returns stays where it is until the program ends, as built-in data would.
+    inline const char* getNamedResource (const char* name, int& size)
+    {
+        struct Open { juce::String name; std::unique_ptr<juce::MemoryMappedFile> map; };
+        static juce::CriticalSection lock;
+        static std::vector<Open> open;
+        const juce::ScopedLock sl (lock);
+        const auto wanted = juce::String::fromUTF8 (name);
+        size = 0;
+        for (auto& o : open)
+            if (o.name == wanted) { size = (int) o.map->getSize(); return static_cast<const char*> (o.map->getData()); }
+        const auto f = fileFor (wanted);
+        if (f == juce::File()) return nullptr;
+        auto map = std::make_unique<juce::MemoryMappedFile> (f, juce::MemoryMappedFile::readOnly);
+        if (map->getData() == nullptr) return nullptr;
+        open.push_back ({ wanted, std::move (map) });
+        size = (int) open.back().map->getSize();
+        return static_cast<const char*> (open.back().map->getData());
+    }
+}

@@ -1,5 +1,8 @@
 #pragma once
 #include "PluginProcessor.h"
+#if NEBULA_X
+ #include "x/XTheme.h"
+#endif
 
 namespace colours
 {
@@ -28,7 +31,11 @@ namespace ui
 // file next to an executable is the first thing a copy loses.
 namespace about
 {
+   #if NEBULA_X
+    static constexpr const char* productName = "Nebula Tide X";
+   #else
     static constexpr const char* productName = "NEBULA TIDE";
+   #endif
     static constexpr const char* company     = "Amanorsac Studio";
     static constexpr const char* website     = "https://amanorsac.studio";
 
@@ -52,6 +59,12 @@ namespace about
         "JUCE  -  audio, GUI and plugin framework",
         "FLAC  -  lossless audio codec (Xiph.Org Foundation)",
         "Ogg Vorbis  -  lossy audio codec (Xiph.Org Foundation)"
+       #if NEBULA_X
+        , "Geist  -  typeface by Vercel with basement.studio (SIL Open Font License 1.1)"
+       #endif
+       #if JUCE_ASIO
+        , "ASIO  -  a trademark and software of Steinberg Media Technologies GmbH"
+       #endif
     };
 }
 
@@ -90,12 +103,23 @@ public:
 
     void paint (juce::Graphics& g) override
     {
+       #if NEBULA_X
+        // Opened from Settings it covers the panel; as a sheet of its own the glass is already there.
+        if (getParentComponent() != nullptr && getParentComponent()->getLocalBounds() == getBounds())
+        {
+            g.setColour (juce::Colour (0xfa1a1722));
+            g.fillRoundedRectangle (getLocalBounds().toFloat(), 24.0f);
+        }
+       #else
         g.fillAll (colours::bgDeep.withAlpha (0.97f));
         auto b = getLocalBounds().toFloat().reduced (1.0f);
         g.setColour (colours::seaBright.withAlpha (0.25f));
         g.drawRoundedRectangle (b, 10.0f, 1.0f);
+       #endif
+   #if ! NEBULA_X
         ui::drawBloom (g, { b.getCentreX(), b.getY() + 40.0f }, b.getWidth() * 0.45f,
                        colours::sea, 0.10f);
+   #endif
     }
 
     void resized() override
@@ -142,6 +166,11 @@ private:
         // thing App Review rejects.
         t << "Your licence covers use on two machines; move one from My Apps at\n"
           << "amanorsac.studio, or use DEACTIVATE THIS DEVICE in Settings.\n";
+       #endif
+       #if NEBULA_X
+        auto lines = juce::StringArray::fromLines (t);
+        for (auto& l : lines) l = ntxui::calm (l);
+        t = lines.joinIntoString ("\n");
        #endif
         return t;
     }

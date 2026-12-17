@@ -22,6 +22,11 @@ namespace ui
 //
 // Night volume is its own level, kept apart from the day one: opening this
 // screen never blasts, and leaving it puts the day level back.
+#if NEBULA_X
+ #define NEBULA_SLEEP_COLOUR(tide2, x) x
+#else
+ #define NEBULA_SLEEP_COLOUR(tide2, x) tide2
+#endif
 class SleepView : public juce::Component, private juce::Timer
 {
 public:
@@ -94,7 +99,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (0xff02070c));
+        g.fillAll (juce::Colour (NEBULA_SLEEP_COLOUR (0xff02070c, 0xff07060a)));
 
         const auto area = getLocalBounds().toFloat();
         const float base = juce::jmin (area.getWidth(), area.getHeight()) * 0.34f;
@@ -173,11 +178,11 @@ public:
 
         g.setFont (ui::labelFont (11.0f));
         g.setColour (colours::textDim.withAlpha (0.85f));
-        g.drawText (line, col.removeFromTop (lineH), juce::Justification::centred);
+        g.drawText (wording (line), col.removeFromTop (lineH), juce::Justification::centred);
         col.removeFromTop (4);
 
         g.setColour (tint.withAlpha (0.65f));
-        g.drawText (cue, col.removeFromTop (lineH), juce::Justification::centred);
+        g.drawText (wording (cue), col.removeFromTop (lineH), juce::Justification::centred);
 
         if (showQuote)
         {
@@ -186,20 +191,20 @@ public:
             col.removeFromTop (10);
             g.setColour (colours::textDim.withAlpha (0.70f * quoteAlpha));
             g.setFont (ui::labelFont (9.5f));
-            g.drawText (juce::String (q.source).toUpperCase(), col.removeFromTop (lineH), juce::Justification::centred);
+            g.drawText (wording (juce::String (q.source).toUpperCase()), col.removeFromTop (lineH), juce::Justification::centred);
         }
 
         if (controlsShowing())
         {
             auto row = controlRow().toFloat();
-            g.setColour (juce::Colour (0xff04121c).withAlpha (0.9f));
+            g.setColour (juce::Colour (NEBULA_SLEEP_COLOUR (0xff04121c, 0xff1a1822)).withAlpha (0.9f));
             g.fillRoundedRectangle (row, 12.0f);
             g.setColour (colours::seaBright.withAlpha (0.18f));
             g.drawRoundedRectangle (row.reduced (0.5f), 12.0f, 1.0f);
             g.setColour (colours::textDim);
             g.setFont (ui::labelFont (9.0f));
             if (! volLabelArea.isEmpty())
-                g.drawText ("NIGHT VOLUME", volLabelArea, juce::Justification::centredLeft);
+                g.drawText (wording ("NIGHT VOLUME"), volLabelArea, juce::Justification::centredLeft);
         }
     }
 
@@ -242,6 +247,14 @@ public:
     }
 
 private:
+    static juce::String wording (const juce::String& s)
+    {
+       #if NEBULA_X
+        return ntxui::calm (s);
+       #else
+        return s;
+       #endif
+    }
     static float ease (float p) { return 0.5f - 0.5f * std::cos (p * juce::MathConstants<float>::pi); }
 
     bool controlsShowing() const { return juce::Time::getMillisecondCounter() < controlsUntil; }

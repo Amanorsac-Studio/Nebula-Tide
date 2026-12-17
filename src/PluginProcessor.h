@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Setlist.h"
+#include "BriefLock.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include "NtLibrary.h"
@@ -108,6 +109,7 @@ struct AuxVoice
     bool   active = false;
     std::atomic<bool> looping { true };          // loop on by default
     std::atomic<float> volume { 0.5f };          // per-star volume, 50% default
+    float  release = 0.0f;                       // per sample while fading out; 0 = the crossfade's rate
 
     // attack is a fast fixed 20 ms; release follows the app's crossfade time
     void render (juce::AudioBuffer<float>& out, int numSamples,
@@ -209,7 +211,15 @@ public:
     std::function<void (int direction)> onSetlistStep;
     // play = false only arms the song: the pad starts on the next key or tap.
     void applySong (const setlist::Song&, bool play = true);
-    void stopAll();
+    virtual void stopAll();
+    void stopPad();                     // the pad alone; FX and textures carry on
+    // On: play and stop act at once, and the crossfade is kept for moving from
+    // one sound to another. Off: starting and stopping take the crossfade too.
+    // Nebula Tide X turns it on.
+    std::atomic<bool> quickStops { false };
+    // Letting go of the last key (note gate) or the pad play/stop control.
+    // V2 stops everything; X keeps the loop and textures going.
+    virtual void stopFromKeys() { stopAll(); }
 
     // ── Sleep timer ──────────────────────────────────────────────────
     // Counts on the wall clock, so it keeps going with the screen locked, the
@@ -285,6 +295,8 @@ public:
     }
     int  lastNoteOn() const  { return lastNote.load(); }   // for the on-screen keyboard
     std::atomic<bool> heldKeys[128] {};                     // currently held MIDI notes
+    virtual juce::String noteLabel (int) const { return {}; }
+    virtual void screenNote (int, bool) {}                  // X: its on-screen keyboard
 
     // Host tempo, captured for the drag-to-timeline MIDI clip.
     std::atomic<double> hostBpm { 120.0 };
@@ -294,9 +306,9 @@ public:
 
     // ── FX / texture stars: cat 0 = fx, cat 1 = texture ──
     const juce::Array<AuxSound>& getAuxSounds (int cat) const { return cat == 0 ? fxSounds : texSounds; }
-    void triggerAux (int cat, int index);     // starts the sound (stops previous in that slot)
-    void stopAux (int cat);                   // fades the slot out
-    bool isAuxPlaying (int cat) const         { return auxVoices[cat].active && auxVoices[cat].targetGain > 0.0f; }
+    virtual void triggerAux (int cat, int index);     // starts the sound (stops previous in that slot)
+    virtual void stopAux (int cat);           // fades the slot out
+    virtual bool isAuxPlaying (int cat) const { return auxVoices[cat].active && auxVoices[cat].targetGain > 0.0f; }
     void setAuxLoop (int cat, bool shouldLoop){ auxVoices[cat].looping = shouldLoop; }
     bool getAuxLoop (int cat) const           { return auxVoices[cat].looping; }
     int  getAuxIndex (int cat) const          { return auxIndex[cat].load(); }
@@ -307,14 +319,20 @@ public:
     std::atomic<float> outputLevel { 0.0f };   // for the reactive UI
 
     // ── MIDI mapping + learn ─────────────────────────────────────────
+    // Nebula Tide X adds its own after 40; see XProcessor.h.
     // Actions 0-5 are continuous (parameters), 6-12 are core commands,
     // 13 = pad play/stop, 14-25 = keys C..B, 26-33 = select preset 1..8,
     // 34-35 = shimmer (v2), 36-37 = FX and texture volume, 38 = blend,
     // 39-40 = setlist next / back. New actions are appended so saved v1 maps
     // still load.
+   #if NEBULA_X
+    enum { numMidiActions = 61 };
+   #else
     enum { numMidiActions = 41 };
+   #endif
     static const char* midiActionName (int action);
     juce::String bindingText (int action) const;   // "CC 7", "Note C1", "—"
+    std::atomic<int> lastMidi { 0 };               // the last note or controller: status, data, data
     void startLearn (int action)   { learnTarget.store (action); }
     void cancelLearn()             { learnTarget.store (-1); }
     int  learningAction() const    { return learnTarget.load(); }
@@ -327,12 +345,39 @@ public:
     juce::AudioProcessorValueTreeState apvts;
 
 protected:
+    // Asked on the audio thread, before a MIDI message is handed to the message
+    // thread. X does what it can right there, so a press is heard in the same
+    // block even while the window is busy drawing. True = done.
+    virtual bool commandNow (int) { return false; }
+    virtual bool levelNow (int, float) { return false; }
+    virtual bool soundNow (int /*cat*/, int /*index*/, bool /*toggle*/) { return false; }
+    virtual bool gateNow() { return false; }
+    virtual void runMidiCommand (int action);
+
+    // X plays notes itself, each sound having one of its own.
+    bool isLearned (int note) const
+    {
+        for (auto& b : binding) if (b.load() == (0x200 | note)) return true;
+        return false;
+    }
+    int  armedPad() const                  { return lastPad.load(); }      // what the next key starts
+    void armPad (int index)                { lastPad.store (index); }
+    void armKey (int key)                  { currentKey.store (key); }
+    void sawNote (int status, int note, int velocity) { lastMidi.store (status << 16 | note << 8 | velocity); lastNote.store (note); }
+    void nowOffline (bool b)               { offlineMode.store (b); }
+    void reverbSetFor (int pad)            { reverbFor = pad; }            // the reverb is as the person left it for this pad
+
     // Used by Nebula Tide X only; V2 never sets either.
     explicit NebulaTideProcessor (const BusesProperties&);
     // When set, the FX and texture stars render here instead of into the pad
     // output, so X can give them a mixer strip of their own. The buffer must
     // be at least as long as the block.
     juce::AudioBuffer<float>* auxRenderTarget = nullptr;
+    // For X's own FX player, waveforms and imports. The pool decodes one
+    // thing at a time, and is emptied before the library is rescanned.
+    juce::Array<AuxSound>& editAuxSounds (int cat) { return cat == 0 ? fxSounds : texSounds; }
+    juce::AudioFormatReader* openAux (const AuxSound& s) { return createReaderFor (s); }
+    juce::ThreadPool& loaderPool() { return loadPool; }
 
 private:
     void scanPresets();
@@ -342,6 +387,8 @@ private:
     // layer 0 is the main preset, 1 the blended second. seconds < 0 means the
     // crossfade setting.
     void startSource (const PresetSource&, int layer = 0, float seconds = -1.0f);
+    float stopSeconds (float quick) const   { const float f = fadeSecondsFor ("fade"); return quickStops.load() ? juce::jmin (quick, f) : f; }
+    float perSample (float seconds) const   { return 1.0f / (float) juce::jmax (1.0, (double) seconds * deviceSampleRate); }
     float fadeSecondsFor (const char* paramId) const;
     juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
@@ -375,6 +422,7 @@ private:
 
     juce::Array<AuxSound> fxSounds, texSounds;
     AuxVoice auxVoices[2];
+    AuxVoice leaving[2];                 // what a new sound replaced, fading out
     std::atomic<int> auxIndex[2] { { 0 }, { 0 } };
 
     juce::SpinLock voiceLock;
@@ -386,7 +434,10 @@ private:
 
     // Audio decodes happen on this worker so the UI never freezes; generation
     // counters discard stale loads when the user clicks faster than disk reads.
-    juce::ThreadPool loadPool { 1 };
+    // One for the pads and one for the textures, so neither waits for the other.
+    // Never more than one job at a time each: see startSource.
+    juce::ThreadPool loadPool { juce::ThreadPoolOptions().withNumberOfThreads (1).withDesiredThreadPriority (juce::Thread::Priority::high) };
+    juce::ThreadPool auxPool  { juce::ThreadPoolOptions().withNumberOfThreads (1).withDesiredThreadPriority (juce::Thread::Priority::high) };
     std::atomic<int> padLoadGen { 0 }, blendLoadGen { 0 }, auxLoadGen[2] { { 0 }, { 0 } };
     std::atomic<bool> offlineMode { false };     // host is bouncing: work synchronously
     std::atomic<int> pendingRestorePad { -1 };   // state restore for offline instances
@@ -394,10 +445,12 @@ private:
     // binding encoding: 0 = unbound, else 0x200 | (isCC ? 0x100 : 0) | number
     std::atomic<int> binding[numMidiActions] {};
     std::atomic<int> lastCmdVal[numMidiActions] {};   // CC edge detection for commands
+    juce::uint32 lastCmdAt[numMidiActions] {};        // audio thread only
+    float heardL = -1.0f, heardR = -1.0f;             // audio thread only: the volume as last applied
     std::atomic<int> learnTarget { -1 };
     void applyDefaultBindings();
-    void runMidiCommand (int action);
 
+    int reverbFor = -1;
     std::atomic<int> heldNotes { 0 };   // held KEY-zone notes, for gate release
     std::atomic<int> lastNote { -1 };
 

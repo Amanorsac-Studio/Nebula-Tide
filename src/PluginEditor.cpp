@@ -1,19 +1,37 @@
 #include "PluginEditor.h"
+#if NEBULA_X
+ #include "x/XNotes.h"
+#endif
 #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #include <map>
+#if NEBULA_X
+ #include "x/XTheme.h"   // Nebula Tide X has its own colours and typeface
+#endif
 
 namespace colours
 {
     // extern, because a namespace-scope const is internal by default and
     // PresetStudio.cpp needs to link against these same objects.
+   #if NEBULA_X
+    extern const juce::Colour bgDeep  { 0xff0c0b11 };
+    extern const juce::Colour foam    { 0xfff3f1f8 };
+    extern const juce::Colour textDim { 0xffbdb8cd };
+   #else
     extern const juce::Colour bgDeep  { 0xff020c16 };
     extern const juce::Colour foam    { 0xffbdf3ff };
     extern const juce::Colour textDim { 0xff6fa8bd };
+   #endif
 
     // theme accents — retinted live to the current preset's colour
+   #if NEBULA_X
+    juce::Colour bgMid      { 0xff0c0b11 };
+    juce::Colour sea        { 0xff7c5fd6 };
+    juce::Colour seaBright  { 0xffa78bfa };
+   #else
     juce::Colour bgMid      { 0xff04283f };
     juce::Colour sea        { 0xff16b8d8 };
     juce::Colour seaBright  { 0xff4fe3ff };
+   #endif
 
     inline void setTheme (juce::Colour c)
     {
@@ -52,6 +70,11 @@ namespace ui
         return juce::Font::getDefaultSansSerifFontName();
     }
 
+   #if NEBULA_X
+    juce::Font titleFont (float size) { return ntxui::font (size, ntxui::Weight::semibold); }
+    juce::Font labelFont (float size) { return ntxui::font (juce::jmax (12.0f, size * 1.1f), ntxui::Weight::medium); }
+    juce::Font bodyFont  (float size) { return ntxui::font (juce::jmax (12.0f, size * 1.1f), ntxui::Weight::regular); }
+   #else
     juce::Font titleFont (float size)
     {
         static const juce::String name = pickTypeface ({ "Bahnschrift Light", "Bahnschrift", "Avenir Next", "Helvetica Neue", "Roboto", "Segoe UI" });
@@ -67,6 +90,7 @@ namespace ui
         static const juce::String name = pickTypeface ({ "Bahnschrift", "Segoe UI", "Avenir Next", "Helvetica Neue", "Roboto" });
         return juce::Font (juce::FontOptions (name, size, juce::Font::plain));
     }
+   #endif
 }
 
 //==============================================================================
@@ -1109,7 +1133,7 @@ void NebulaTideEditor::updatePadStates()
 }
 
 //==============================================================================
-int ZoneKeyboard::whiteIndex (int n)
+int ZoneKeyboard::whiteIndex (int n) const
 {
     int count = 0;
     for (int i = firstNote; i < n; ++i)
@@ -1143,9 +1167,25 @@ int ZoneKeyboard::noteAt (juce::Point<float> p) const
 
 void ZoneKeyboard::paint (juce::Graphics& g)
 {
+   #if NEBULA_X
+    const juce::Colour fxCol (ntxui::col::cyan), texCol (ntxui::col::green);
+   #else
     const juce::Colour fxCol (0xffffc96b), texCol (0xffff5a6e);
+    const char* const zoneNames[] = { "FX", "KEYS", "TEXTURES" };
+   #endif
     auto zoneColour = [&] (int note) -> juce::Colour
     {
+       #if NEBULA_X
+        switch (xnotes::placeOf (note).kind)
+        {
+            case xnotes::transition: return fxCol;
+            case xnotes::key:        return colours::seaBright;
+            case xnotes::texture:    return texCol;
+            case xnotes::loop:       return ntxui::col::orange;
+            case xnotes::pad:        return ntxui::col::pink;
+            default:                 return juce::Colours::transparentBlack;
+        }
+       #endif
         switch (NebulaTideProcessor::zoneOf (note))
         {
             case 0: return fxCol;
@@ -1157,10 +1197,17 @@ void ZoneKeyboard::paint (juce::Graphics& g)
 
     // zone label band
     struct Z { int lo, hi; const char* name; juce::Colour c; };
+   #if NEBULA_X
+    std::vector<Z> zones { { 36, 47, "Transitions", fxCol }, { 48, 71, "Pad keys", colours::seaBright }, { 72, 83, "Textures", texCol } };
+    if (firstNote == 0)
+        for (auto& z : { Z { 0, 23, "Loops", ntxui::col::orange }, Z { 84, 107, "Transitions", fxCol }, Z { 108, 119, "Pads", ntxui::col::pink } }) zones.push_back (z);
+    else zones.push_back ({ 84, 96, "Transitions", fxCol });
+   #else
     const Z zones[3] = {
-        { NebulaTideProcessor::fxZoneLo,  NebulaTideProcessor::fxZoneHi,  "FX",       fxCol },
-        { NebulaTideProcessor::keyZoneLo, NebulaTideProcessor::keyZoneHi, "KEYS",     colours::seaBright },
-        { NebulaTideProcessor::texZoneLo, NebulaTideProcessor::texZoneHi, "TEXTURES", texCol } };
+        { NebulaTideProcessor::fxZoneLo,  NebulaTideProcessor::fxZoneHi,  zoneNames[0], fxCol },
+        { NebulaTideProcessor::keyZoneLo, NebulaTideProcessor::keyZoneHi, zoneNames[1], colours::seaBright },
+        { NebulaTideProcessor::texZoneLo, NebulaTideProcessor::texZoneHi, zoneNames[2], texCol } };
+   #endif
     for (auto& z : zones)
     {
         const float x0 = whiteKeyRect (z.lo).getX();
@@ -1168,7 +1215,11 @@ void ZoneKeyboard::paint (juce::Graphics& g)
         g.setColour (z.c.withAlpha (0.22f));
         g.fillRoundedRectangle (x0, 1.0f, x1 - x0, 14.0f, 4.0f);
         g.setColour (z.c);
+       #if NEBULA_X
+        g.setFont (ui::labelFont (11.0f));
+       #else
         g.setFont (juce::Font (juce::FontOptions (9.5f)).withExtraKerningFactor (0.25f));
+       #endif
         g.drawText (z.name, juce::Rectangle<float> (x0, 0.0f, x1 - x0, 16.0f), juce::Justification::centred);
     }
 
@@ -1215,6 +1266,10 @@ void ZoneKeyboard::mouseDown (const juce::MouseEvent& e)
     mouseNote = noteAt (e.position);
     if (mouseNote < 0) return;
     const int n = mouseNote;
+   #if NEBULA_X
+    processor.screenNote (n, true);
+    return;
+   #endif
     switch (NebulaTideProcessor::zoneOf (n))
     {
         case 1: processor.keyCommand (n % 12); break;
@@ -1232,6 +1287,9 @@ void ZoneKeyboard::mouseDown (const juce::MouseEvent& e)
 
 void ZoneKeyboard::mouseUp (const juce::MouseEvent&)
 {
+   #if NEBULA_X
+    if (mouseNote >= 0) processor.screenNote (mouseNote, false);
+   #endif
     mouseNote = -1;
 }
 
@@ -1314,6 +1372,38 @@ void LibraryDownloader::paint (juce::Graphics& g)
 //==============================================================================
 void SettingsPanel::paint (juce::Graphics& g)
 {
+   #if NEBULA_X
+    using namespace ntxui;
+    g.setColour (col::text);                        // the glass behind is drawn by the sheet
+    g.setFont (font (20.0f, Weight::semibold));
+    g.drawText ("Settings", getLocalBounds().removeFromTop (48).withTrimmedLeft (26), juce::Justification::centredLeft);
+
+    static const char* const titles[] = { "Audio", "MIDI", "Sound", "Library", "Night", "Help" };
+    static const char* const notes[]  = { "Driver, output and controllers", "Controls and channels", "Shimmer and loop blend", "Where the pads are",
+                                          "Around sleep mode", "How things work" };
+    for (int i = 0; i < numPages; ++i)
+    {
+        const bool on = i == page;
+        if (on) { g.setColour (juce::Colours::white.withAlpha (0.16f)); g.fillRoundedRectangle (navBounds[i].toFloat(), 18.0f); drawRim (g, navBounds[i].toFloat(), 18.0f, 0.6f); }
+        g.setColour (on ? col::text : col::text.withAlpha (0.8f));
+        g.setFont (font (14.5f, on ? Weight::semibold : Weight::medium));
+        g.drawText (titles[i], navBounds[i].reduced (14, 0), juce::Justification::centredLeft);
+    }
+    g.setColour (juce::Colour (0x9008070d));
+    g.fillRoundedRectangle (cardBounds.toFloat(), 18.0f);
+    const auto head = cardBounds.withHeight (38).reduced (16, 0);
+    g.setColour (col::text);
+    g.setFont (font (15.0f, Weight::semibold));
+    g.drawText (titles[page], head, juce::Justification::centredLeft);
+    g.setColour (col::dim);
+    g.setFont (font (13.0f));
+    g.drawText (notes[page], head, juce::Justification::centredRight);
+    if (page == pageMidi)
+        g.drawFittedText (heard.isNotEmpty() ? heard : juce::String ("Computer keyboard: A W S E D F T G Y H U J play C to B, Space plays the loop, 1 to 0 fire transitions."),
+                          footerBounds, juce::Justification::centredLeft, 2);
+    if (page == pageSystem && deviceSelector == nullptr)
+        g.drawFittedText ("Your DAW chooses the interface and the controllers.", cardBounds.withTrimmedTop (46).withHeight (40).reduced (16, 0), juce::Justification::centredLeft, 2);
+   #else
     auto b = getLocalBounds().toFloat();
     g.setColour (juce::Colour (0xff031420).withAlpha (0.96f));
     g.fillRoundedRectangle (b, 18.0f);
@@ -1387,6 +1477,7 @@ void SettingsPanel::paint (juce::Graphics& g)
             "KEYBOARD   A W S E D F T G Y H U J = C-B   |   SPACE play / stop",
             footerBounds, juce::Justification::centredLeft, 2);
     }
+   #endif
 }
 
 void SettingsPanel::refreshLibraryPath()
@@ -1438,7 +1529,11 @@ void SettingsPanel::chooseLibraryFolder()
 
 void SettingsPanel::resized()
 {
+   #if NEBULA_X
+    aboutView.setBounds (getLocalBounds());
+   #else
     aboutView.setBounds (getLocalBounds().reduced (18, 14));
+   #endif
 
     closeBtn.setBounds (getLocalBounds().removeFromTop (44).removeFromRight (46).reduced (10, 8));
     auto body = getLocalBounds().reduced (22, 14);
@@ -1459,9 +1554,14 @@ void SettingsPanel::resized()
     area.removeFromTop (46);                       // card header
     footerBounds = {};
 
-    auto labelledRow = [&area] (juce::Label& l, juce::Component& c, int h = 24)
+   #if NEBULA_X
+    const int extra = getHeight() > 480 ? 10 : 4;      // taller rows, easier to hit
+   #else
+    const int extra = 0;
+   #endif
+    auto labelledRow = [&area, extra] (juce::Label& l, juce::Component& c, int h = 24)
     {
-        auto r = area.removeFromTop (h);
+        auto r = area.removeFromTop (h + extra);
         l.setBounds (r.removeFromLeft (104));
         c.setBounds (r.reduced (4, 2));
     };
@@ -1470,37 +1570,45 @@ void SettingsPanel::resized()
     {
         case pageMidi:
         {
-            gateBtn.setBounds (area.removeFromTop (26));
-            ignoreNotesBtn.setBounds (area.removeFromTop (26));
+            gateBtn.setBounds (area.removeFromTop (26 + extra / 2));
+            ignoreNotesBtn.setBounds (area.removeFromTop (26 + extra / 2));
             area.removeFromTop (2);
             {
-                auto chRow = area.removeFromTop (26);
-                channelLabel.setBounds (chRow.removeFromLeft (104));
+                auto chRow = area.removeFromTop (26 + extra);
+                channelLabel.setBounds (chRow.removeFromLeft (extra > 0 ? 164 : 104));
                 channelBox.setBounds (chRow.removeFromLeft (170).reduced (4, 2));
             }
             // one channel per zone, in a tighter column under the main one
             for (auto pair : { std::pair<juce::Label*, juce::ComboBox*> { &keysChLabel, &keysChBox },
                                { &fxChLabel, &fxChBox }, { &texChLabel, &texChBox } })
             {
-                auto r = area.removeFromTop (24);
-                r.removeFromLeft (18);
-                pair.first->setBounds (r.removeFromLeft (86));
+                auto r = area.removeFromTop (24 + extra);
+                r.removeFromLeft (extra > 0 ? 0 : 18);
+                pair.first->setBounds (r.removeFromLeft (extra > 0 ? 164 : 86));
                 pair.second->setBounds (r.removeFromLeft (170).reduced (4, 2));
             }
             area.removeFromTop (8);
             footerBounds = area.removeFromBottom (28);
 
             viewport.setBounds (area);
-            const int rowH = 28;
+            const int rowH = 28 + extra / 2;
             rowsHolder.setSize (area.getWidth() - 12, rows.size() * rowH);
             auto inner = rowsHolder.getLocalBounds();
 
             // Action numbers are fixed so saved maps keep working, but the list
             // reads in a sensible order: the three levels together at the top,
             // not two of them exiled to the bottom because they came later.
+           #if NEBULA_X
+            // What a hand reaches for on stage first, then the levels, then the rest.
+            juce::Array<int> order { 8, 41, 42, 43, 44, 45, 46, 13, 10, 9, 40, 39 };
+            for (int i = 51; i <= 60; ++i) order.add (i);
+            order.addArray ({ 50, 6, 11, 7, 12, 49, 47, 0, 36, 37, 48 });
+            for (int i = 1; i < rows.size(); ++i) order.addIfNotAlreadyThere (i);
+           #else
             juce::Array<int> order { 0, 36, 37 };
             for (int i = 1; i < rows.size(); ++i)
                 if (i != 36 && i != 37) order.add (i);
+           #endif
 
             for (const int i : order)
             {
@@ -1517,14 +1625,17 @@ void SettingsPanel::resized()
         case pageSound:
         {
             labelledRow (blendLabel, blendSlider, 26);
+           #if NEBULA_X
+            softBtn.setBounds (area.removeFromTop (26 + extra));
+           #endif
             area.removeFromTop (8);
-            shimHeading.setBounds (area.removeFromTop (18));
+            shimHeading.setBounds (area.removeFromTop (18 + extra));
             labelledRow (bloomLabel,   bloomSlider);
             labelledRow (toneLabel,    toneSlider);
             labelledRow (sizeLabel,    sizeSlider);
             labelledRow (densityLabel, densitySlider);
             labelledRow (pitchLabel,   pitchBox);
-            manualBtn.setBounds (area.removeFromTop (26));
+            manualBtn.setBounds (area.removeFromTop (26 + extra));
             area.removeFromTop (10);
             // The two aux voices sit below the pad's own shaping, since they
             // are balanced against it rather than part of it.
@@ -1535,7 +1646,7 @@ void SettingsPanel::resized()
 
         case pageLibrary:
         {
-            soundsHeading.setBounds (area.removeFromTop (18));
+            soundsHeading.setBounds (area.removeFromTop (18 + extra));
             soundsPath.setBounds (area.removeFromTop (34));
             area.removeFromTop (6);
             auto r = area.removeFromTop (30);
@@ -1575,6 +1686,14 @@ void SettingsPanel::resized()
             deactivateBtn.setBounds (area.removeFromTop (30).removeFromLeft (230).reduced (0, 2));
             area.removeFromTop (12);
            #endif
+           #if NEBULA_X
+            if (deviceSelector != nullptr)
+            {
+                deviceView.setBounds (area.withTrimmedBottom (8));
+                deviceSelector->setSize (area.getWidth() - 12, deviceSelector->getHeight());
+            }
+            break;
+           #endif
             auto r = area.removeFromTop (30);
             if (standaloneDevices)
             {
@@ -1611,6 +1730,16 @@ void SettingsPanel::timerCallback()
                              : "Not activated", juce::dontSendNotification);
     deactivateBtn.setEnabled (processor.license.isLicensed());
 
+   #if NEBULA_X
+    if (const int m = processor.lastMidi.load(); page == pageMidi && m != 0)
+    {
+        const int a = (m >> 16) & 0xff, b = (m >> 8) & 0xff;
+        const auto now = "Last received: " + ((a & 0xf0) == 0xb0 ? "CC " + juce::String (b) + " at " + juce::String (m & 0xff)
+                                                                 : "note " + juce::MidiMessage::getMidiNoteName (b, true, true, 4))
+                           + ", channel " + juce::String ((a & 0x0f) + 1);
+        if (now != heard) { heard = now; repaint (footerBounds); }
+    }
+   #endif
     const int learning = processor.learningAction();
     for (int i = 0; i < rows.size(); ++i)
     {

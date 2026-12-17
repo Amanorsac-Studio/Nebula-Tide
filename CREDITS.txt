@@ -64,6 +64,11 @@ what is in the library.
   "26.07.12- Applause - Crowd Clapping in a Cathedral" by Valerie-Vivegnis
 
 
+TYPEFACE (Nebula Tide X)
+------------------------
+Geist, Copyright (c) 2023 Vercel, in collaboration with basement.studio.
+SIL Open Font License 1.1, in full in assets/fonts/OFL-Geist.txt.
+
 ---
 The remaining pads, textures and effects are original material created for
 Nebula Tide.

@@ -220,7 +220,7 @@ private:
 //==============================================================================
 // Kontakt-style keyboard strip: C1..C7, key zones tinted (FX gold, KEYS preset
 // colour, TEXTURES ice), held notes lit, zone labels above. Clickable.
-class ZoneKeyboard : public juce::Component, private juce::Timer
+class ZoneKeyboard : public juce::Component, public juce::TooltipClient, private juce::Timer
 {
 public:
     explicit ZoneKeyboard (NebulaTideProcessor& p) : processor (p) { startTimerHz (60); }
@@ -228,7 +228,16 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
 
-    static constexpr int firstNote = 24, lastNote = 96;   // C1..C7
+    int firstNote = 24, lastNote = 96;   // C1..C7
+    juce::String getTooltip() override
+    {
+        const int n = noteAt (getMouseXYRelative().toFloat());
+        return n >= 0 ? processor.noteLabel (n) : juce::String();
+    }
+   #if NEBULA_X
+    // every note there is, when there is room to hit them
+    void resized() override { const bool all = getWidth() > 1000; firstNote = all ? 0 : 24; lastNote = all ? 127 : 96; }
+   #endif
 
 private:
     void timerCallback() override { repaint(); }
@@ -236,7 +245,7 @@ private:
     juce::Rectangle<float> whiteKeyRect (int note) const;
     juce::Rectangle<float> blackKeyRect (int note) const;
     static bool isBlack (int n) { const int pc = n % 12; return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10; }
-    static int whiteIndex (int n);     // count of white keys from firstNote
+    int whiteIndex (int n) const;     // count of white keys from firstNote
 
     NebulaTideProcessor& processor;
     int mouseNote = -1;
@@ -370,7 +379,9 @@ public:
         addAndMakeVisible (bedtimeBox);
 
         nightNote.setText (
-           #if JUCE_IOS || JUCE_ANDROID
+           #if NEBULA_X
+            "Sleep mode is in the menu at the top right: timer, wake-up, night volume and a breathing guide.",
+           #elif JUCE_IOS || JUCE_ANDROID
             "SLEEP in the top bar opens the night screen: timer, wake-up, night volume, breathing guide. "
             "The lock screen and earbuds can play and stop the pad.",
            #else
@@ -410,8 +421,17 @@ public:
             addAndMakeVisible (box);
         };
         zoneChannel (keysChLabel, "KEYS C3-B4",     keysChBox, processor.keysChannel);
+       #if NEBULA_X
+        zoneChannel (fxChLabel,   "Transitions", fxChBox, processor.fxChannel);
+       #else
         zoneChannel (fxChLabel,   "FX C2-B2",       fxChBox,   processor.fxChannel);
+       #endif
+       #if NEBULA_X
+        keysChLabel.setText ("Pads and keys", juce::dontSendNotification);
+        zoneChannel (texChLabel,  "Textures",       texChBox,  processor.texChannel);
+       #else
         zoneChannel (texChLabel,  "TEXTURES C5-B5", texChBox,  processor.texChannel);
+       #endif
 
         blendLabel.setText ("LOOP BLEND", juce::dontSendNotification);
         blendLabel.setFont (juce::Font (juce::FontOptions (10.0f)).withExtraKerningFactor (0.3f));
@@ -527,6 +547,42 @@ public:
         helpText.setColour (juce::TextEditor::backgroundColourId, juce::Colours::transparentBlack);
         helpText.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
         helpText.setText (
+           #if NEBULA_X
+            "Transitions\n"
+            "Tap to fire, tap again to stop. Start on Beat or Bar makes a tap wait for the loop. Keys 1 to 0 fire the first ten. "
+            "A tile's menu can keep it looping.\n"
+            "Import brings in your own sounds, or drop files on the page. Arrange lets you drag them into any order; the number keys and MIDI follow it.\n\n"
+            "Loops and tempo\n"
+            "Every loop plays at its own tempo. Turn Tempo lock on and they all follow one tempo, or your DAW's. "
+            "Choosing another loop while one plays brings it in on the next bar.\n\n"
+            "Pads\n"
+            "Tap a pad, then a key. A pad's menu adds it to favourites or blends it with the one playing.\n\n"
+            "Setlist\n"
+            "Set up a song, then choose Add what is playing. Tap a song to bring everything back. "
+            "Footswitches on CC 80 and CC 81 go to the next song and back.\n\n"
+            "Mixer\n"
+            "Each sound has its own level and output. Outputs 3 to 10 need an interface that has them, switched on under Audio.\n\n"
+            "Audio and ASIO\n"
+            "Under Audio, choose ASIO and then your interface's driver, or ASIO4ALL if it has none. Smaller buffers respond quicker; "
+            "if you hear crackles, go one size up. ASIO4ALL needs the sound card to itself.\n\n"
+            "Window\n"
+            "The menu at the top right has window sizes, a size for everything on screen, and full screen (F11). "
+            "Stage look darkens the glass; Reduce effects keeps the light still and saves power.\n\n"
+            "Sleep mode\n"
+            "Open it from the menu at the top right. The timer fades out over the last two minutes, and night volume is kept apart from the day's.\n\n"
+            "MIDI notes\n"
+            "Every sound plays from its own note, on any channel. Open a card's menu, or rest the mouse on the on-screen keyboard, to see which. "
+            "Keys are C3 to B4, transitions start at C2, textures at C5, loops at C-1 and pads at C8. "
+            "Middle C is C4 here; Studio One calls it C3, so subtract one there.\n\n"
+            "To your DAW\n"
+            "Take a card by the six dots in its corner and drag it to a track. The two-clips button at the top right has the rest: "
+            "MIDI or audio, how many bars, everything playing now, and what you just played. "
+            "MIDI goes on the track with Nebula Tide X on it; audio goes on any track. If a DAW won't take the drop, "
+            "a card's menu makes the file instead.\n\n"
+            "MIDI learn\n"
+            "Right-click a button or a fader and choose MIDI learn, then press or move the control you want. The full list is under MIDI. "
+            "Every controller you plug in is used unless you switch it off under Audio.\n",
+           #else
             "SETLISTS\n"
             "1.  SETLIST, then + NEW SET. Name the set.\n"
             "2.  + ADD SONG for each song. On the main screen, choose the preset, blend and key, then CAPTURE CURRENT.\n"
@@ -556,11 +612,18 @@ public:
             "ZONES\n"
             "FX  C2-B2      KEYS  C3-B4      TEXTURES  C5-B5\n"
             "Each zone can listen on its own MIDI channel.\n",
+           #endif
             false);
         addAndMakeVisible (helpText);
         tourBtn.onClick = [this] { setVisible (false); if (onShowTour) onShowTour(); };
         addAndMakeVisible (tourBtn);
 
+       #if NEBULA_X
+        softBtn.setToggleState (! processor.quickStops.load(), juce::dontSendNotification);
+        softBtn.setClickingTogglesState (true);
+        softBtn.onClick = [this] { processor.quickStops.store (! softBtn.getToggleState()); };
+        addAndMakeVisible (softBtn);
+       #endif
         setPage (0);
         startTimerHz (10);
     }
@@ -569,7 +632,11 @@ public:
     // Everything used to be one long column, which meant hunting past the
     // shimmer controls to reach the sound library. Four pages, chosen down the
     // left, each holding only what belongs together.
+   #if NEBULA_X
+    enum { pageSystem = 0, pageMidi, pageSound, pageLibrary, pageNight, pageHelp, numPages };
+   #else
     enum { pageMidi = 0, pageSound, pageLibrary, pageSystem, pageNight, pageHelp, numPages };
+   #endif
     std::function<void()> onShowTour;   // set by the editor
 
     void setPage (int p)
@@ -599,6 +666,13 @@ public:
 
         show (sys, { &licenseHeading, &licenseStatus, &deactivateBtn, &aboutBtn });
         show (page == pageHelp, { &helpText, &tourBtn });
+       #if NEBULA_X
+        show (snd, { &softBtn });
+        aboutBtn.setVisible (false);                                       // in the menu at the top right
+        tourBtn.setVisible (false);                                        // the tour is of Nebula Tide 2's screen
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &fxVolLabel, &fxVolSlider, &texVolLabel, &texVolSlider })
+            c->setVisible (false);                                         // the mixer has these
+       #endif
         show (page == pageNight, { &headphoneStopBtn, &bedtimeBtn, &bedtimeLabel, &bedtimeBox, &nightNote });
        #if ! NEBULA_REQUIRE_LICENSE
         licenseHeading.setVisible (false);
@@ -661,7 +735,11 @@ public:
     AboutView aboutView;
     void chooseLibraryFolder();
     void refreshLibraryPath();
+   #if NEBULA_X
+    juce::ToggleButton gateBtn { "Sounds last as long as their note (off: a note starts a sound and it stays)" };
+   #else
     juce::ToggleButton gateBtn { "Note gate: release fades the pad" };
+   #endif
     juce::ToggleButton ignoreNotesBtn { "Ignore incoming notes" };
     juce::Label    channelLabel;   // which MIDI channel Nebula Tide answers on
     juce::ComboBox channelBox;
@@ -700,14 +778,19 @@ public:
     // owns the devices and there is nothing to choose.
     void setDeviceManager (juce::AudioDeviceManager& dm)
     {
-        deviceSelector = std::make_unique<juce::AudioDeviceSelectorComponent> (
+        auto stock = std::make_unique<juce::AudioDeviceSelectorComponent> (
             dm, 0, 0,          // no audio input: this is an instrument
             1, 2,              // mono or stereo out
             true,              // MIDI inputs, with their enable switches
             false,             // no MIDI output
             true,              // outputs as stereo pairs
             false);            // advanced options always shown
-        deviceSelector->setItemHeight (24);
+        stock->setItemHeight (24);
+        setDevicePage (std::move (stock));
+    }
+    void setDevicePage (std::unique_ptr<juce::Component> c)
+    {
+        deviceSelector = std::move (c);
         deviceView.setViewedComponent (deviceSelector.get(), false);
         deviceView.setScrollBarsShown (true, false);
         deviceView.setScrollBarThickness (8);
@@ -716,8 +799,12 @@ public:
         standaloneDevices = false;
         setPage (page);
     }
-    std::unique_ptr<juce::AudioDeviceSelectorComponent> deviceSelector;
+    std::unique_ptr<juce::Component> deviceSelector;
     juce::Viewport deviceView;
+   #if NEBULA_X
+    juce::ToggleButton softBtn { "Fade pads in and out slowly when starting and stopping" };
+    juce::String heard;
+   #endif
 
     void paint (juce::Graphics&) override;
     void resized() override;

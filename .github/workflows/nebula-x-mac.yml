@@ -1,0 +1,173 @@
+name: Nebula Tide X (macOS installer)
+
+# Mac minutes are dear, so an ordinary push does not start this: a change to this
+# file does, or (once the file is on the default branch) the Run workflow button.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["nebula-tide-x"]
+    paths: [".github/workflows/nebula-x-mac.yml"]
+
+env:
+  SOUNDS_TAG: v1.0.0
+  SOUNDS_ASSET: NebulaTide-Sounds-2.0.0.zip
+
+permissions:
+  contents: write   # the installer goes on a pre-release; artifact storage fills up
+
+jobs:
+  macos:
+    runs-on: macos-14
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+
+      # Everything that can be missing is checked before the long build.
+      - name: Signing keys
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          MAC_INSTALLER_P12: ${{ secrets.MAC_INSTALLER_P12 }}
+          MAC_INSTALLER_PASSWORD: ${{ secrets.MAC_INSTALLER_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          PASS="$(openssl rand -base64 24)"
+          security create-keychain -p "$PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$PASS" "$KEYCHAIN"
+          add () {   # name, base64 certificate, password
+            local p12="$RUNNER_TEMP/$1.p12"
+            [ -n "$2" ] || { echo "::error::$1 is empty"; exit 1; }
+            printf %s "$2" | tr -d '[:space:]' | base64 --decode > "$p12" || { echo "::error::$1 is not valid base64"; exit 1; }
+            security import "$p12" -k "$KEYCHAIN" -P "$(printf %s "$3" | tr -d '[:space:]')" -f pkcs12 \
+              -T /usr/bin/codesign -T /usr/bin/security -T /usr/bin/pkgbuild -T /usr/bin/productsign
+            rm -f "$p12"
+          }
+          add MAC_CERT_P12 "$MAC_CERT_P12" "$MAC_CERT_PASSWORD"
+          add MAC_INSTALLER_P12 "$MAC_INSTALLER_P12" "$MAC_INSTALLER_PASSWORD"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PASS" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"' | xargs)
+          APP_ID=$(security find-identity -v "$KEYCHAIN" | awk -F'"' '/Developer ID Application/{print $2; exit}')
+          PKG_ID=$(security find-identity -v "$KEYCHAIN" | awk -F'"' '/Developer ID Installer/{print $2; exit}')
+          [ -n "$APP_ID" ] || { echo "::error::MAC_CERT_P12 holds no Developer ID Application certificate"; exit 1; }
+          [ -n "$PKG_ID" ] || { echo "::error::MAC_INSTALLER_P12 holds no Developer ID Installer certificate"; exit 1; }
+          echo "APP_ID=$APP_ID" >> "$GITHUB_ENV"
+          echo "PKG_ID=$PKG_ID" >> "$GITHUB_ENV"
+
+      - name: Sound library
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          for i in 1 2 3; do
+            gh release download "$SOUNDS_TAG" --pattern "$SOUNDS_ASSET" --output sounds.zip --clobber \
+              && unzip -qq -l sounds.zip > /dev/null 2>&1 && break
+            rm -f sounds.zip; sleep 10
+          done
+          [ -f sounds.zip ] || { echo "::error::could not download $SOUNDS_ASSET"; exit 1; }
+          mkdir -p presets && tar -xf sounds.zip -C presets
+          find presets -depth -name '*\\*' | while IFS= read -r f; do
+            n="${f//\\//}"; mkdir -p "$(dirname "$n")"; mv "$f" "$n"; done
+          rm sounds.zip
+          echo "$(find presets -type f | wc -l) files"
+
+      - name: Configure (Intel + Apple silicon, macOS 10.13+)
+        run: >
+          cmake -S . -B build-mac -G Xcode -DNEBULA_BUILD_X=ON
+          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
+
+      - name: Build
+        run: |
+          set -o pipefail
+          cmake --build build-mac --config Release \
+            --target NebulaTideX_Standalone NebulaTideX_VST3 NebulaTideX_AU NebulaXFilesTest NebulaPack -- -quiet 2>&1 \
+            | tee build.log | grep -E "error:|fatal|FAILED" || [ "${PIPESTATUS[0]}" = 0 ] || { tail -40 build.log; exit 1; }
+          ls build-mac/NebulaTideX_artefacts/Release/*
+
+      - name: Pack the sound library
+        run: |
+          PACK=$(find build-mac -name NebulaPack -type f -perm +111 | head -1)
+          "$PACK" presets NebulaTide.ntlib
+          "$PACK" --verify NebulaTide.ntlib
+
+      - name: Sign and build the installer
+        run: |
+          set -euo pipefail
+          V=$(sed -n 's/.*set(NEBULA_X_VERSION "\([0-9.]*\)".*/\1/p' CMakeLists.txt)
+          [ -n "$V" ] || { echo "::error::no NEBULA_X_VERSION in CMakeLists.txt"; exit 1; }
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          R=build-mac/NebulaTideX_artefacts/Release
+          PLUG="pkgroot/Library/Audio/Plug-Ins"
+          SUP="pkgroot/Library/Application Support"
+          mkdir -p pkgroot/Applications "$PLUG/VST3" "$PLUG/Components" "$SUP/Nebula Tide" "$SUP/Nebula Tide X/Loops" dist
+          ditto "$R/Standalone/Nebula Tide X.app"  "pkgroot/Applications/Nebula Tide X.app"
+          ditto "$R/VST3/Nebula Tide X.vst3"       "$PLUG/VST3/Nebula Tide X.vst3"
+          ditto "$R/AU/Nebula Tide X.component"    "$PLUG/Components/Nebula Tide X.component"
+          for b in "pkgroot/Applications/Nebula Tide X.app" "$PLUG/VST3/Nebula Tide X.vst3" "$PLUG/Components/Nebula Tide X.component"; do
+            codesign --deep --force --timestamp --options runtime --sign "$APP_ID" "$b"
+            codesign --verify --deep --strict "$b"
+            lipo -archs "$b/Contents/MacOS/Nebula Tide X"
+          done
+          cp NebulaTide.ntlib "$SUP/Nebula Tide/"
+          cp loops/* "$SUP/Nebula Tide X/Loops/"
+          cp CREDITS.txt assets/fonts/OFL-Geist.txt "$SUP/Nebula Tide X/"
+
+          # Left to itself the installer "updates" any copy of the app it finds
+          # elsewhere on the disk instead of putting one in Applications.
+          pkgbuild --analyze --root pkgroot parts.plist
+          i=0
+          while /usr/libexec/PlistBuddy -c "Print :$i" parts.plist > /dev/null 2>&1; do
+            /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" parts.plist
+            /usr/libexec/PlistBuddy -c "Set :$i:BundleIsVersionChecked false" parts.plist
+            i=$((i + 1))
+          done
+          echo "$i bundles"; [ "$i" -ge 3 ]
+          pkgbuild --root pkgroot --component-plist parts.plist --identifier com.amanorsac.nebulatidex.pkg \
+                   --version "$V" --install-location / --sign "$PKG_ID" --timestamp "dist/NebulaTideX-$V-macOS.pkg"
+          ls -lh dist
+
+      - name: Notarize
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          KEY="$RUNNER_TEMP/asc.p8"
+          printf %s "$ASC_KEY_P8" | tr -d '[:space:]' | base64 --decode > "$KEY"
+          auth=(--key "$KEY" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID")
+          P="dist/NebulaTideX-$VERSION-macOS.pkg"
+          xcrun notarytool submit "$P" "${auth[@]}" --wait --output-format json | tee notary.json
+          if [ "$(plutil -extract status raw -o - notary.json)" != Accepted ]; then
+            xcrun notarytool log "$(plutil -extract id raw -o - notary.json)" "${auth[@]}" || true
+            rm -f "$KEY"; echo "::error::Apple did not accept the installer"; exit 1
+          fi
+          rm -f "$KEY"
+          xcrun stapler staple "$P"
+          spctl --assess --type install -vv "$P"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: x-build-${{ github.run_number }}
+        run: |
+          gh release create "$TAG" --target "$GITHUB_SHA" --prerelease \
+            --title "Nebula Tide X $VERSION for Mac (build $GITHUB_RUN_NUMBER)" \
+            --notes "macOS installer for commit $GITHUB_SHA." || true
+          gh release upload "$TAG" dist/* --clobber
+
+      # What somebody downloading it would do.
+      - name: Install it and open it
+        run: |
+          set -euo pipefail
+          sudo installer -pkg "dist/NebulaTideX-$VERSION-macOS.pkg" -target /
+          ls "/Library/Application Support/Nebula Tide" "/Library/Audio/Plug-Ins/VST3" "/Library/Audio/Plug-Ins/Components"
+          "$(find build-mac -name NebulaXFilesTest -type f -perm +111 | head -1)" loops
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          auval -v aumu Ntx1 Nblt | tail -25
+          "/Applications/Nebula Tide X.app/Contents/MacOS/Nebula Tide X" > app.log 2>&1 &
+          APP=$!
+          sleep 25
+          if kill -0 $APP 2>/dev/null; then echo "the app is open"; kill $APP
+          else cat app.log; ls ~/Library/Logs/DiagnosticReports 2>/dev/null; echo "::error::the app closed by itself"; exit 1; fi

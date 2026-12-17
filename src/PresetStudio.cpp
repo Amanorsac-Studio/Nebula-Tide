@@ -55,7 +55,7 @@ PresetStudio::PresetStudio (NebulaTideProcessor& p, std::function<void()> onChan
 
     cap (nameLabel,   "PRESET NAME");
     cap (colourLabel, "COLOUR");
-    cap (keysLabel,   "KEYS  -  drop audio on a key, click one to browse, or import a whole folder");
+    cap (keysLabel,   "Keys: drop audio on a key, click one to browse, or import a whole folder");
     cap (auxLabel,    "YOUR FX AND TEXTURES");
 
     message.setFont (ui::bodyFont (11.0f));
@@ -139,6 +139,15 @@ PresetStudio::PresetStudio (NebulaTideProcessor& p, std::function<void()> onChan
     if (auto saved = makerNameFile(); saved.existsAsFile())
         makerBox.setText (saved.loadFileAsString().trim(), false);
     addAndMakeVisible (makerBox);
+   #if NEBULA_X
+    heading.setText ("Pad studio", juce::dontSendNotification);
+    for (auto* t : { &nameBox, &makerBox })
+    {
+        t->setFont (ui::bodyFont (13.0f));
+        t->setIndents (10, 0);
+        t->setJustification (juce::Justification::centredLeft);
+    }
+   #endif
 
     shareBtn.onClick  = [this] { sharePreset(); };
     importBtn.onClick = [this] { importPack(); };
@@ -580,13 +589,19 @@ void PresetStudio::mouseDown (const juce::MouseEvent& e)
 //==============================================================================
 void PresetStudio::paint (juce::Graphics& g)
 {
+   #if NEBULA_X
+    // the glass behind is drawn by the sheet
+   #else
     g.fillAll (colours::bgDeep.withAlpha (0.97f));
     auto b = getLocalBounds().toFloat().reduced (1.0f);
     g.setColour (colours::seaBright.withAlpha (0.25f));
     g.drawRoundedRectangle (b, 10.0f, 1.0f);
+   #endif
 
+   #if ! NEBULA_X
     ui::drawBloom (g, { b.getCentreX(), b.getY() + 40.0f }, b.getWidth() * 0.45f,
                    colours::sea, 0.10f);
+   #endif
 
     // colour swatches
     for (int i = 0; i < swatches.size(); ++i)

@@ -86,7 +86,7 @@ void AuxVoice::render (juce::AudioBuffer<float>& out, int numSamples,
     for (int i = 0; i < numSamples; ++i)
     {
         if (gain < targetGain)      gain = juce::jmin (targetGain, gain + attackPerSample);
-        else if (gain > targetGain) gain = juce::jmax (targetGain, gain - releasePerSample);
+        else if (gain > targetGain) gain = juce::jmax (targetGain, gain - (release > 0.0f ? release : releasePerSample));
 
         const bool inXf = xf > 1.0 && position >= xfStart;
         float gOut = 1.0f, gIn = 0.0f;
@@ -192,6 +192,8 @@ juce::File NebulaTideProcessor::userLibraryDir()
 void NebulaTideProcessor::reloadLibrary()
 {
     stopAll();
+    loadPool.removeAllJobs (true, 4000);   // a job may be reading the library we are about to drop
+    auxPool.removeAllJobs (true, 4000);
     scanPresets();          // clears and rescans pads, fx, textures, manifest
 }
 
@@ -386,6 +388,24 @@ static const char* paramIdForAction (int a)
 
 const char* NebulaTideProcessor::midiActionName (int action)
 {
+   #if NEBULA_X
+    static const char* names[numMidiActions] = {
+        "Pads level", "Pan", "Reverb", "Reverb size", "Reverb damping", "Crossfade",
+        "Transition play / stop", "Texture play / stop", "Stop all",
+        "Next pad", "Previous pad", "Next transition", "Next texture",
+        "Pad play / stop",
+        "Key C", "Key Db", "Key D", "Key Eb", "Key E", "Key F",
+        "Key Gb", "Key G", "Key Ab", "Key A", "Key Bb", "Key B",
+        "Pad 1", "Pad 2", "Pad 3", "Pad 4", "Pad 5", "Pad 6", "Pad 7", "Pad 8",
+        "Shimmer", "Shimmer bloom",
+        "Transitions level", "Textures level",
+        "Blend", "Next song", "Previous song",
+        "Loop play / stop", "Next loop", "Previous loop", "Tap tempo", "Click on / off", "Tempo lock",
+        "Loops level", "Click level", "Master level", "Stop transitions",
+        "Transition 1", "Transition 2", "Transition 3", "Transition 4", "Transition 5",
+        "Transition 6", "Transition 7", "Transition 8", "Transition 9", "Transition 10"
+    };
+   #else
     static const char* names[numMidiActions] = {
         "Volume", "Pan", "Reverb Mix", "Reverb Size", "Reverb Damp", "Crossfade",
         "FX Star Toggle", "Texture Star Toggle", "Stop Everything",
@@ -399,6 +419,7 @@ const char* NebulaTideProcessor::midiActionName (int action)
         "FX Volume", "Texture Volume",
         "Blend", "Setlist Next", "Setlist Back"
     };
+   #endif
     return (action >= 0 && action < numMidiActions) ? names[action] : "";
 }
 
@@ -426,7 +447,7 @@ juce::String NebulaTideProcessor::bindingText (int action) const
     if ((b & 0x200) == 0) return "-";
     const int num = b & 0xFF;
     return (b & 0x100) != 0 ? "CC " + juce::String (num)
-                            : "Note " + juce::MidiMessage::getMidiNoteName (num, true, true, 3);
+                            : "Note " + juce::MidiMessage::getMidiNoteName (num, true, true, 4);
 }
 
 void NebulaTideProcessor::runMidiCommand (int action)
@@ -445,7 +466,7 @@ void NebulaTideProcessor::runMidiCommand (int action)
                    if (n > 0) { const int i = (getAuxIndex (1) + 1) % n;
                                 if (isAuxPlaying (1)) triggerAux (1, i); else setAuxIndex (1, i); } break; }
         case 13:                                   // pad play / stop
-            if (currentPad.load() >= 0) stopAll();
+            if (currentPad.load() >= 0) stopFromKeys();
             else if (! presets.isEmpty()) selectPad (juce::jlimit (0, presets.size() - 1, lastPad.load()));
             break;
         case 39: if (onSetlistStep) onSetlistStep (1);  break;
@@ -637,6 +658,14 @@ void NebulaTideProcessor::scanPresets()
         scanCat (presetsDir.getChildFile ("fx"), fxSounds);
         scanCat (presetsDir.getChildFile ("textures"), texSounds);
     }
+
+   #if NEBULA_X
+    // One of each name: a copy of a built-in sound is not listed twice.
+    for (int i = fxSounds.size(); --i > 0;)
+        for (int j = 0; j < i; ++j)
+            if (fxSounds.getReference (j).name.trim().equalsIgnoreCase (fxSounds.getReference (i).name.trim()))
+                { fxSounds.remove (i); break; }
+   #endif
 }
 
 // Every .ntlib the app can see: beside/inside its own bundle first (so a plugin
@@ -836,10 +865,9 @@ juce::AudioFormatReader* NebulaTideProcessor::createReaderFor (const PresetSourc
     if (src.libEntry.isNotEmpty())
         for (auto* lib : libraries)
         {
-            auto block = lib->read (src.libEntry);
-            if (block.getSize() > 0)
-                return formatManager.createReaderFor (
-                    std::make_unique<juce::MemoryInputStream> (std::move (block)));
+            if (auto stream = lib->openEntry (src.libEntry))
+                if (auto* reader = formatManager.createReaderFor (std::move (stream)))
+                    return reader;
         }
     return nullptr;
 }
@@ -856,10 +884,9 @@ juce::AudioFormatReader* NebulaTideProcessor::createReaderFor (const AuxSound& s
     if (s.libEntry.isNotEmpty())
         for (auto* lib : libraries)
         {
-            auto block = lib->read (s.libEntry);
-            if (block.getSize() > 0)
-                return formatManager.createReaderFor (
-                    std::make_unique<juce::MemoryInputStream> (std::move (block)));
+            if (auto stream = lib->openEntry (s.libEntry))
+                if (auto* reader = formatManager.createReaderFor (std::move (stream)))
+                    return reader;
         }
     return nullptr;
 }
@@ -873,10 +900,39 @@ float NebulaTideProcessor::fadeSecondsFor (const char* paramId) const
 
 void NebulaTideProcessor::fadeOutLayer (int layer, float seconds)
 {
+    if (layer == 1) ++blendLoadGen;     // nor may one still loading come in later
     const juce::SpinLock::ScopedLockType sl (voiceLock);
     const float rate = 1.0f / (float) juce::jmax (1.0, (double) seconds * deviceSampleRate);
     for (auto& v : voices)
         if (v.layer == layer) { v.targetGain = 0.0f; v.rate = rate; }
+}
+
+// A damaged file can hold values that are not numbers; one of those in the
+// reverb would silence it until a restart.
+static void dropBadSamples (juce::AudioBuffer<float>& b, int start, int n)
+{
+    for (int c = 0; c < b.getNumChannels(); ++c)
+    {
+        auto* x = b.getWritePointer (c, start);
+        for (int i = 0; i < n; ++i)
+        {
+            juce::uint32 bits;
+            std::memcpy (&bits, x + i, sizeof (bits));
+            if ((bits & 0x7f800000u) == 0x7f800000u) x[i] = 0.0f;
+        }
+    }
+}
+
+// Pads and textures are recorded with a slow swell at the start, so from silence
+// nothing much is heard for a second or two. This finds where the sound has
+// come up, within the stretch already decoded.
+static int whereItHasComeUp (const juce::AudioBuffer<float>& b, int n, double sr)
+{
+    const int step = juce::jmax (1, (int) (sr * 0.05));
+    float top = 0.0f;
+    for (int i = 0; i + step <= n; i += step) top = juce::jmax (top, b.getRMSLevel (0, i, step));
+    for (int i = 0; i + step <= n; i += step) if (b.getRMSLevel (0, i, step) >= top * 0.5f) return i;
+    return 0;
 }
 
 void NebulaTideProcessor::startSource (const PresetSource& src, int layer, float seconds)
@@ -892,61 +948,97 @@ void NebulaTideProcessor::startSource (const PresetSource& src, int layer, float
     if (seconds < 0.0f) seconds = fadeSecondsFor ("fade");
     const float rate = 1.0f / (float) juce::jmax (1.0, (double) seconds * deviceSampleRate);
 
-    auto job = [this, source, gen, layer, rate, &genCounter]
+    // Where the drone has got to, taken from whichever voice is currently
+    // loudest. Starting the new key from the top of its file instead makes
+    // a key change sound like a restart rather than a crossfade - the pad
+    // jumps back to its opening swell while the old one is mid-flow.
+    auto whereNow = [this]
     {
-        std::unique_ptr<juce::AudioFormatReader> reader (createReaderFor (source));
-        if (reader == nullptr)
-            return;
-
-        juce::AudioBuffer<float> loaded ((int) reader->numChannels, (int) reader->lengthInSamples);
-        reader->read (&loaded, 0, (int) reader->lengthInSamples, 0, true, true);
-
-        if (gen != genCounter.load())   // user already clicked something newer
-            return;
-
-        const juce::SpinLock::ScopedLockType sl (voiceLock);
-
-        // Where the drone has got to, taken from whichever voice is currently
-        // loudest. Starting the new key from the top of its file instead makes
-        // a key change sound like a restart rather than a crossfade — the pad
-        // jumps back to its opening swell while the old one is mid-flow.
-        double elapsedSeconds = 0.0;
-        float loudest = -1.0f;
+        float loudest = 0.0f;
+        double at = 0.0;
         for (auto& v : voices)
             if (v.active && v.gain > loudest)
             {
                 loudest = v.gain;
-                elapsedSeconds = v.sourceSampleRate > 0.0 ? v.position / v.sourceSampleRate : 0.0;
+                at = v.sourceSampleRate > 0.0 ? v.position / v.sourceSampleRate : 0.0;
             }
+        return at;
+    };
 
-        // Only this layer's voices fade: the other preset keeps playing.
-        for (auto& v : voices)
-            if (v.layer == layer) { v.targetGain = 0.0f; v.rate = rate; }
+    auto job = [this, source, gen, layer, rate, whereNow, &genCounter]
+    {
+        if (gen != genCounter.load()) return;
+        std::unique_ptr<juce::AudioFormatReader> reader (createReaderFor (source));
+        if (reader == nullptr || reader->lengthInSamples <= 0)
+            return;
 
-        // Take the quieter of the layer's two slots. Round-robin would
-        // overwrite whichever came next even if it was still at full level,
-        // cutting it dead mid-fade — audible as a jump whenever chords moved
-        // faster than the crossfade.
-        const int first = layer * 2;
-        int slot = first;
-        if (voices[first + 1].gain < voices[first].gain)
-            slot = first + 1;
+        // Pads are a minute or more. The stretch that will be heard first is
+        // decoded first, the pad starts on that, and the rest is filled in far
+        // ahead of it - so a press is not kept waiting for the whole file.
+        const int len = (int) reader->lengthInSamples;
+        const double sr = reader->sampleRate;
+        juce::AudioBuffer<float> loaded ((int) reader->numChannels, len);
+        double at;
+        {
+            const juce::SpinLock::ScopedLockType sl (voiceLock);
+            at = whereNow();
+        }
+       #if NEBULA_X
+        const bool fromSilence = at <= 0.0 && quickStops.load();       // a bounce starts where a press does
+       #else
+        const bool fromSilence = at <= 0.0 && quickStops.load() && ! offlineMode.load();
+       #endif
+        int from = (int) std::fmod (juce::jmax (0.0, at * sr), (double) len);
+        int first = (int) (sr * (fromSilence ? 8.0 : 2.0));
+        // near the end the voice reads the beginning too: then load it all
+        if (offlineMode.load() || from + first > len - (int) (sr * 7.0)) first = 0;
+        auto fill = [&reader] (juce::AudioBuffer<float>& b, int start, int n) { if (n > 0) { reader->read (&b, start, n, start, true, true); dropBadSamples (b, start, n); } };
+        if (first > 0) fill (loaded, from, first); else fill (loaded, 0, len);
+        const int begin = fromSilence ? whereItHasComeUp (loaded, juce::jmin (len, (int) (sr * 6.0)), sr) : from;
 
-        auto& v = voices[slot];
-        v.layer = layer;
-        v.rate = rate;
-        v.buffer = std::move (loaded);
-        v.sourceSampleRate = reader->sampleRate;
+        juce::AudioBuffer<float> rest (loaded.getArrayOfWritePointers(), loaded.getNumChannels(), len);   // the same memory
+        {
+            const juce::SpinLock::ScopedLockType sl (voiceLock);
+            if (gen != genCounter.load())   // something newer, or a stop, since
+                return;
 
-        const int len = v.buffer.getNumSamples();
-        double pos = elapsedSeconds * v.sourceSampleRate;
-        if (len > 0)
-            pos = std::fmod (juce::jmax (0.0, pos), (double) len);
-        v.position = (loudest > 0.0f) ? pos : 0.0;
+            double pos = std::fmod (juce::jmax (0.0, whereNow() * sr), (double) len);
+            if (fromSilence || (first > 0 && (pos < from || pos > from + first / 2))) pos = begin;
 
-        v.gain = 0.0f;
-        v.targetGain = 1.0f;
-        v.active = true;
+            // Only this layer's voices fade: the other preset keeps playing.
+            for (auto& v : voices)
+                if (v.layer == layer) { v.targetGain = 0.0f; v.rate = rate; }
+
+            // Take the quieter of the layer's two slots. Round-robin would
+            // overwrite whichever came next even if it was still at full level,
+            // cutting it dead mid-fade - audible as a jump whenever chords moved
+            // faster than the crossfade.
+            const int one = layer * 2;
+            int slot = one;
+            if (voices[one + 1].gain < voices[one].gain)
+                slot = one + 1;
+
+            auto& v = voices[slot];
+            v.layer = layer;
+            v.rate = rate;
+            std::swap (v.buffer, loaded);       // the old sound is freed below, with the lock let go
+            v.sourceSampleRate = sr;
+            v.position = pos;
+            v.gain = 0.0f;
+            v.targetGain = 1.0f;
+            v.active = true;
+        }
+        if (first > 0)
+        {
+            // In pieces, so the part about to be played is always well ahead.
+            // Only this pool replaces a voice's buffer, one job at a time, so
+            // the memory stays put until this is done.
+            // Once something newer is wanted, only what this one needs to fade out.
+            const int leave = from + first + (int) ((fadeSecondsFor ("fade") + 3.0f) * sr);
+            auto wanted = [&] (int p) { return gen == genCounter.load() || p < leave; };
+            for (int p = from + first; p < len && wanted (p); p += 1 << 18) fill (rest, p, juce::jmin (1 << 18, len - p));
+            if (gen == genCounter.load() || leave > len) fill (rest, 0, from);
+        }
     };
 
     if (offlineMode.load()) job();      // bounce: decode now, block until ready
@@ -966,7 +1058,8 @@ void NebulaTideProcessor::selectPad (int index)
         return;
 
     pendingRestorePad.store (-1);
-    startSource (g.keys[key], 0);
+    const float seconds = currentPad.load() < 0 ? stopSeconds (0.12f) : -1.0f;      // from silence, or from another pad
+    startSource (g.keys[key], 0, seconds);
     currentPad.store (index);
     currentKey.store (key);
     lastPad.store (index);
@@ -975,12 +1068,20 @@ void NebulaTideProcessor::selectPad (int index)
     // any key it does not have.
     const int b = blendPad.load();
     if (b >= 0 && b < presets.size() && b != index && presets.getReference (b).hasKey (key))
-        startSource (presets.getReference (b).keys[key], 1);
+        startSource (presets.getReference (b).keys[key], 1, seconds);
     else
         fadeOutLayer (1, fadeSecondsFor ("fade"));
 
     // apply the preset's authored reverb defaults (from Nebula Forge)
-    if (g.hasReverbDefaults)
+   #if NEBULA_X
+    // once for each pad chosen, not every time it starts: a note on a timeline
+    // must not undo a reverb that has been turned since
+    const bool reverbToo = g.hasReverbDefaults && reverbFor != index;
+    reverbFor = index;
+   #else
+    const bool reverbToo = g.hasReverbDefaults;
+   #endif
+    if (reverbToo)
     {
         auto set = [this] (const char* id, float v)
         {
@@ -1014,8 +1115,13 @@ void NebulaTideProcessor::selectPad (int index)
             return;
         }
     };
+   #if NEBULA_X
+    // X has its own pages for these: a new pad never swaps what is sounding.
+    if (! isAuxPlaying (1)) applyAuxDefault (1, g.defaultTex);
+   #else
     applyAuxDefault (0, g.defaultFx);
     applyAuxDefault (1, g.defaultTex);
+   #endif
 }
 
 void NebulaTideProcessor::selectKey (int keyIndex)
@@ -1103,35 +1209,64 @@ void NebulaTideProcessor::triggerAux (int cat, int index)
 
     auto job = [this, cat, sound, gen]
     {
+        if (gen != auxLoadGen[cat].load()) return;
         std::unique_ptr<juce::AudioFormatReader> reader (createReaderFor (sound));
-        if (reader == nullptr)
+        if (reader == nullptr || reader->lengthInSamples <= 0)
             return;
 
-        juce::AudioBuffer<float> loaded ((int) reader->numChannels, (int) reader->lengthInSamples);
-        reader->read (&loaded, 0, (int) reader->lengthInSamples, 0, true, true);
+        const int len = (int) reader->lengthInSamples;
+        juce::AudioBuffer<float> loaded ((int) reader->numChannels, len);
+        auto fill = [&reader] (juce::AudioBuffer<float>& b, int start, int n) { if (n > 0) { reader->read (&b, start, n, start, true, true); dropBadSamples (b, start, n); } };
+       #if NEBULA_X
+        const bool skip = quickStops.load() && auxVoices[cat].looping.load();
+       #else
+        const bool skip = quickStops.load() && ! offlineMode.load() && auxVoices[cat].looping.load();
+       #endif
+        int first = (int) (reader->sampleRate * (skip ? 8.0 : 2.0));       // as for the pads
+        if (offlineMode.load() || first > len - (int) (reader->sampleRate * 7.0)) first = len;
+        fill (loaded, 0, first);
+        const double begin = skip ? whereItHasComeUp (loaded, juce::jmin (first, (int) (reader->sampleRate * 6.0)), reader->sampleRate) : 0;
 
-        if (gen != auxLoadGen[cat].load())   // superseded by a newer click
-            return;
-
-        const juce::SpinLock::ScopedLockType sl (voiceLock);
-        auto& v = auxVoices[cat];
-        v.buffer = std::move (loaded);
-        v.sourceSampleRate = reader->sampleRate;
-        v.position = 0.0;
-        v.gain = 0.0f;
-        v.targetGain = 1.0f;
-        v.active = true;
+        juce::AudioBuffer<float> rest (loaded.getArrayOfWritePointers(), loaded.getNumChannels(), len);
+        {
+            const juce::SpinLock::ScopedLockType sl (voiceLock);
+            if (gen != auxLoadGen[cat].load())   // superseded by a newer click, or stopped
+                return;
+            auto& v = auxVoices[cat];
+            if (quickStops.load() && v.active)
+            {
+                // the old one fades under the new one instead of being cut off
+                auto& l = leaving[cat];
+                std::swap (l.buffer, v.buffer);
+                l.sourceSampleRate = v.sourceSampleRate; l.position = v.position; l.gain = v.gain;
+                l.targetGain = 0.0f; l.active = true;
+                l.looping.store (v.looping.load()); l.volume.store (v.volume.load());
+                l.release = perSample (juce::jmin (2.0f, fadeSecondsFor ("fade")));
+            }
+            std::swap (v.buffer, loaded);
+            v.sourceSampleRate = reader->sampleRate;
+            v.position = begin;
+            v.gain = 0.0f;
+            v.targetGain = 1.0f;
+            v.release = 0.0f;
+            v.active = true;
+        }
+        // Once another is wanted, only what this one needs to fade out.
+        const int leave = first + (int) (reader->sampleRate * 8.0);
+        for (int p = first; p < len && (gen == auxLoadGen[cat].load() || p < leave); p += 1 << 18) fill (rest, p, juce::jmin (1 << 18, len - p));
     };
 
     if (offlineMode.load()) job();      // bounce: decode now, block until ready
-    else loadPool.addJob (job);         // live: decode in the background
+    else auxPool.addJob (job);         // live: decode in the background
 }
 
 void NebulaTideProcessor::stopAux (int cat)
 {
     if (cat < 0 || cat > 1) return;
+    ++auxLoadGen[cat];                  // one still loading must not start after the stop
     const juce::SpinLock::ScopedLockType sl (voiceLock);
     auxVoices[cat].targetGain = 0.0f;
+    auxVoices[cat].release = quickStops.load() ? perSample (stopSeconds (0.25f)) : 0.0f;
 }
 
 void NebulaTideProcessor::keyCommand (int pitchClass)
@@ -1157,16 +1292,30 @@ void NebulaTideProcessor::toggleAux (int cat)
     else                    triggerAux (cat, getAuxIndex (cat));
 }
 
+void NebulaTideProcessor::stopPad()
+{
+    ++padLoadGen; ++blendLoadGen;       // a pad still loading must not start after the stop
+    const juce::SpinLock::ScopedLockType sl (voiceLock);
+    const float rate = perSample (stopSeconds (0.35f));
+    for (auto& v : voices)
+        { v.targetGain = 0.0f; v.rate = rate; }
+    currentPad.store (-1);
+}
+
 void NebulaTideProcessor::stopAll()
 {
+    ++padLoadGen; ++blendLoadGen; ++auxLoadGen[0]; ++auxLoadGen[1];
     const juce::SpinLock::ScopedLockType sl (voiceLock);
-    const float rate = 1.0f / (float) juce::jmax (1.0, (double) fadeSecondsFor ("fade") * deviceSampleRate);
+    const float rate = perSample (stopSeconds (0.35f));
     for (auto& v : voices)
         { v.targetGain = 0.0f; v.rate = rate; }
     // stopping the drone takes the fx/texture stars down with it
     // (they stay independent across preset/key changes, which never call this)
     for (auto& v : auxVoices)
+    {
         v.targetGain = 0.0f;
+        v.release = quickStops.load() ? rate : 0.0f;
+    }
     currentPad.store (-1);
 }
 
@@ -1212,6 +1361,8 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     for (const auto meta : midi)
     {
         const auto m = meta.getMessage();
+        if (m.isNoteOn() || m.isController())
+            lastMidi.store (m.getRawData()[0] << 16 | m.getRawData()[1] << 8 | m.getRawData()[2]);
 
         // Anything from another keyboard is dropped before it can act, be
         // learned, or gate the pad. Notes in the three zones answer on their
@@ -1263,7 +1414,7 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                 if (countsAsKey (m) && heldNotes.load() > 0) heldNotes.fetch_sub (1);
             }
             if (noteGate.load() && heldNotes.load() == 0 && countsAsKey (m))
-                dispatch ([this] { if (heldNotes.load() == 0) stopAll(); });
+                if (offline || ! gateNow()) dispatch ([this] { if (heldNotes.load() == 0) stopFromKeys(); });
             continue;
         }
         if (isNote)
@@ -1313,7 +1464,8 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             if (binding[a].load() != match) continue;
             consumed = true;
 
-            if (const char* pid = paramIdForAction (a))   // continuous parameter
+            if (levelNow (a, isCC ? (float) m.getControllerValue() / 127.0f : m.getFloatVelocity())) {}
+            else if (const char* pid = paramIdForAction (a))   // continuous parameter
             {
                 const float v = isCC ? (float) m.getControllerValue() / 127.0f
                                      : m.getFloatVelocity();
@@ -1333,8 +1485,13 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             {
                 const int v = isCC ? m.getControllerValue() : 127;
                 const int prev = lastCmdVal[a].exchange (v);
-                if (! isCC || (v >= 64 && prev < 64))
-                    dispatch ([this, a] { runMidiCommand (a); });
+                const auto now = juce::Time::getMillisecondCounter(), since = now - lastCmdAt[a];
+                lastCmdAt[a] = now;
+                // Plenty of pedals send 127 on every press and never a 0, so the
+                // same value again, a moment later, is another press.
+                if (! isCC || (v >= 64 && (prev < 64 || (v == prev && since > 120))))
+                    if (offline || ! commandNow (a))
+                        dispatch ([this, a] { runMidiCommand (a); });
             }
         }
 
@@ -1348,6 +1505,7 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             const int n = m.getNoteNumber();
             const int cat = (n >= texZoneLo) ? 1 : 0;
             const int idx = n - (cat == 1 ? texZoneLo : fxZoneLo);
+            if (! offline && soundNow (cat, idx, false)) continue;
             dispatch ([this, cat, idx]
             {
                 if (idx >= 0 && idx < getAuxSounds (cat).size())
@@ -1373,6 +1531,7 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                 case 0:     // FX C2..B2 → one note per FX sound (C2 = first)
                 {
                     const int idx = n - fxZoneLo;
+                    if (! offline && soundNow (0, idx, true)) break;
                     dispatch ([this, idx]
                     {
                         if (idx < getAuxSounds (0).size())
@@ -1386,6 +1545,7 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                 case 2:     // TEXTURES C5..B5 → one note per texture (C5 = first)
                 {
                     const int idx = n - texZoneLo;
+                    if (! offline && soundNow (1, idx, true)) break;
                     dispatch ([this, idx]
                     {
                         if (idx < getAuxSounds (1).size())
@@ -1420,8 +1580,8 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     const float gainB = std::sin (blend * juce::MathConstants<float>::halfPi);
 
     {
-        const juce::SpinLock::ScopedTryLockType sl (voiceLock);
-        if (sl.isLocked())
+        const BriefLock sl (voiceLock);
+        if (sl.held)
             for (auto& v : voices)
                 v.render (buffer, buffer.getNumSamples(), deviceSampleRate, fadePerSample,
                           v.layer == 0 ? gainA : gainB);
@@ -1559,11 +1719,12 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
     // ── FX / texture stars: post-reverb, so they ride the volume/pan knobs ──
     {
-        const juce::SpinLock::ScopedTryLockType sl (voiceLock);
-        if (sl.isLocked())
-            for (auto& v : auxVoices)
-                v.render (auxRenderTarget != nullptr ? *auxRenderTarget : buffer,
-                          buffer.getNumSamples(), deviceSampleRate, fadePerSample);
+        const BriefLock sl (voiceLock);
+        if (sl.held)
+            for (auto* set : { auxVoices, leaving })
+                for (int c = 0; c < 2; ++c)
+                    set[c].render (auxRenderTarget != nullptr ? *auxRenderTarget : buffer,
+                                   buffer.getNumSamples(), deviceSampleRate, fadePerSample);
     }
 
     // ── pan + volume (constant-power pan) ──
@@ -1572,11 +1733,25 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     const float panL = std::cos ((pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f);
     const float panR = std::sin ((pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f);
 
+   #if NEBULA_X
+    if (buffer.getNumChannels() >= 2)
+    {
+        // Eased, so a fader or a controller moving in steps is not heard as steps.
+        const float l = vol * panL * juce::MathConstants<float>::sqrt2, r = vol * panR * juce::MathConstants<float>::sqrt2;
+        if (heardL < 0.0f) { heardL = l; heardR = r; }
+        const float ease = juce::jmin (1.0f, (float) numSamples / (0.012f * (float) deviceSampleRate));
+        const float l1 = heardL + (l - heardL) * ease, r1 = heardR + (r - heardR) * ease;
+        buffer.applyGainRamp (0, 0, numSamples, heardL, l1);
+        buffer.applyGainRamp (1, 0, numSamples, heardR, r1);
+        heardL = l1; heardR = r1;
+    }
+   #else
     if (buffer.getNumChannels() >= 2)
     {
         buffer.applyGain (0, 0, buffer.getNumSamples(), vol * panL * juce::MathConstants<float>::sqrt2);
         buffer.applyGain (1, 0, buffer.getNumSamples(), vol * panR * juce::MathConstants<float>::sqrt2);
     }
+   #endif
     else
     {
         buffer.applyGain (vol);
@@ -1686,6 +1861,7 @@ void NebulaTideProcessor::getStateInformation (juce::MemoryBlock& dest)
         state.setProperty ("blendPreset", b >= 0 && b < presets.size() ? presets.getReference (b).name : juce::String(), nullptr);
     }
     state.setProperty ("showKeyboard", showKeyboard.load(), nullptr);
+    state.setProperty ("quickStops", quickStops.load(), nullptr);
     state.setProperty ("loopBlend", (double) gLoopBlendSeconds.load(), nullptr);
     for (int c = 0; c < 2; ++c)
     {
@@ -1729,6 +1905,8 @@ void NebulaTideProcessor::setStateInformation (const void* data, int size)
     }
     if (state.hasProperty ("showKeyboard"))
         showKeyboard.store ((bool) state.getProperty ("showKeyboard"));
+    if (state.hasProperty ("quickStops"))
+        quickStops.store ((bool) state.getProperty ("quickStops"));
     if (state.hasProperty ("loopBlend"))
         gLoopBlendSeconds.store (juce::jlimit (0.1f, 6.0f, (float) (double) state.getProperty ("loopBlend")));
 
