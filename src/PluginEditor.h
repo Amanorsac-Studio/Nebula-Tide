@@ -477,7 +477,7 @@ public:
         manualAtt = std::make_unique<BtAtt> (processor.apvts, "shimmanual", manualBtn);
 
 
-       #if NEBULA_REQUIRE_LICENSE
+       #if NEBULA_REQUIRE_LICENSE && ! NEBULA_X      // X has a panel of its own, in the menu
         // Only where a licence exists. The App Store build is sold through the
         // store and has no key, so this section would read "Not activated" to
         // every buyer and to the reviewer.
@@ -674,7 +674,7 @@ public:
             c->setVisible (false);                                         // the mixer has these
        #endif
         show (page == pageNight, { &headphoneStopBtn, &bedtimeBtn, &bedtimeLabel, &bedtimeBox, &nightNote });
-       #if ! NEBULA_REQUIRE_LICENSE
+       #if ! NEBULA_REQUIRE_LICENSE || NEBULA_X
         licenseHeading.setVisible (false);
         licenseStatus.setVisible (false);
         deactivateBtn.setVisible (false);

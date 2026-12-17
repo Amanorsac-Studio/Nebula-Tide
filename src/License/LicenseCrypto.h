@@ -35,6 +35,7 @@
 #include <juce_core/juce_core.h>
 #include <juce_cryptography/juce_cryptography.h>
 #include "LicenseKeys.h"
+#include "LicenseProduct.h"
 #include "P256.h"
 
 #include <cstdint>
@@ -63,7 +64,7 @@ namespace licensecrypto
 
 // Mixed into every platform's storage key so a blob written by a different
 // product (or a future incompatible format) is rejected rather than misread.
-inline const char* storageEntropyString() { return "NebulaTide/license/v1"; }
+inline const char* storageEntropyString() { return product::entropy; }
 
 // ------------------------------------------------------- secret storage ----
 
@@ -87,7 +88,7 @@ inline juce::MemoryBlock protectSecret (const juce::MemoryBlock& plaintext)
     // a call that could silently stall the audio/message thread is not
     // acceptable here. LOCAL_MACHINE is deliberately NOT set: that would let
     // every user on this PC decrypt the blob.
-    if (! CryptProtectData (&in, L"Nebula Tide", &entropy, nullptr, nullptr,
+    if (! CryptProtectData (&in, juce::String (product::name).toWideCharPointer(), &entropy, nullptr, nullptr,
                             CRYPTPROTECT_UI_FORBIDDEN, &out))
         return {};
 

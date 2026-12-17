@@ -29,6 +29,7 @@ NebulaTideXProcessor::NebulaTideXProcessor (bool onlyToRender)
                                .withOutput ("Out 5", juce::AudioChannelSet::stereo(), false))
 {
     forRendering = onlyToRender;
+    if (onlyToRender) needsKey.store (false);            // made by an app that is already open
     strips[click].gain.store (0.6f);
     quickStops.store (true);
     for (auto& i : noteIndex) i.store (-1);
@@ -367,6 +368,7 @@ double NebulaTideXProcessor::loopProgress() const
 
 juce::Result NebulaTideXProcessor::importLoop (const juce::File& source)
 {
+    if (source.getSize() > maxImportBytes) return juce::Result::fail ("That file is too big. Files can be up to 600 MB.");
     std::unique_ptr<juce::AudioFormatReader> r { loopFormats.createReaderFor (source) };
     if (r == nullptr)
         return juce::Result::fail ("That file isn't audio Nebula Tide X can read.");
@@ -540,6 +542,7 @@ void NebulaTideXProcessor::setTransitionLooped (const juce::String& name, bool o
 
 juce::Result NebulaTideXProcessor::importSound (int cat, const juce::File& source)
 {
+    if (source.getSize() > maxImportBytes) return juce::Result::fail ("That file is too big. Files can be up to 600 MB.");
     std::unique_ptr<juce::AudioFormatReader> r { loopFormats.createReaderFor (source) };
     if (r == nullptr) return juce::Result::fail ("That file isn't audio Nebula Tide X can read.");
     const auto name = source.getFileNameWithoutExtension().replaceCharacters ("_-", "  ");
@@ -1039,6 +1042,8 @@ void NebulaTideXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
     if (n == 0) return;
+    const bool noKey = isLocked();                          // runs on unheard, so nothing is left over for when it opens
+    if (noKey) midi.clear();
     for (auto* b : { &loopBuf, &padBuf, &fxBuf, &texBuf, &clickBuf })
     {
         if (b->getNumSamples() < n) b->setSize (2, n, false, false, true);
@@ -1163,7 +1168,9 @@ void NebulaTideXProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     if (app)                                                 // in a host, the host has the last word
         for (int o = 0; o < numOutputs && o * 2 + 1 < buffer.getNumChannels(); ++o)
             ceilings[o].process (buffer.getWritePointer (o * 2), buffer.getWritePointer (o * 2 + 1), n);
+    if (noKey) { buffer.clear(); midi.clear(); }
     masterLevel.store (juce::jmax (buffer.getMagnitude (0, 0, n), buffer.getNumChannels() > 1 ? buffer.getMagnitude (1, 0, n) : 0.0f));
+    finishing.store (buffer.getMagnitude (0, n) > 0.0001f);
 }
 
 //==============================================================================

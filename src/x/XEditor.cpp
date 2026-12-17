@@ -395,6 +395,10 @@ NebulaTideXEditor::NebulaTideXEditor (NebulaTideXProcessor& p)
     setSize (w, h);
     settled = true;
     showPage (transitions);
+    trial.setTooltip ("Your license");
+    trial.onClick = [this] { openLicence(); };
+    addChildComponent (trial);
+    followLicence();
     startTimerHz (30);
 }
 
@@ -412,6 +416,7 @@ NebulaTideXEditor::~NebulaTideXEditor()
     if (sleep != nullptr) sleep->leave();
     sleep.reset();
     sheet.reset();
+    keyScreen.reset();
     if (phoneView != nullptr)
     {
         phoneView.reset();
@@ -463,7 +468,7 @@ void NebulaTideXEditor::resized()
     const int side = compact ? 10 : 18, barH = compact ? 36 : 48;
     auto header = area.removeFromTop (compact ? 42 : 66).withTrimmedTop (compact ? 6 : 14).withHeight (barH).reduced (side, 0);
     const int b = compact ? 32 : 40;
-    edges.logoX = header.getX() + 2; edges.logoHeight = header.getCentreY() * 2; edges.name = getWidth() > 1020;
+    edges.logoX = header.getX() + 2; edges.logoHeight = header.getCentreY() * 2; edges.name = getWidth() > 1020 && ! trial.isVisible();
     auto tools = header.removeFromRight (b * (dawBtn.isVisible() ? 4 : 3) + (compact ? (dawBtn.isVisible() ? 10 : 8) : (dawBtn.isVisible() ? 20 : 16)));
     toolsPane.place (tools, (float) barH * 0.5f);
     auto t = tools.reduced (compact ? 2 : 4, 0);
@@ -471,6 +476,7 @@ void NebulaTideXEditor::resized()
     nav.tight = area.getWidth() < 900;
     header.removeFromRight (compact ? 8 : 14);
     header.removeFromLeft (edges.name ? 180 : 40);
+    if (trial.isVisible()) trial.setBounds (getWidth() > 1020 ? header.removeFromLeft (trial.idealWidth()).withSizeKeepingCentre (trial.idealWidth(), 32) : juce::Rectangle<int>());
     const int want = nav.idealWidth() + 8;
     auto n = juce::Rectangle<int> (juce::jmin (want, header.getWidth()), barH).withCentre ({ getWidth() / 2, header.getCentreY() });
     n.setX (juce::jmax (header.getX(), juce::jmin (n.getX(), header.getRight() - n.getWidth())));
@@ -520,6 +526,7 @@ void NebulaTideXEditor::resized()
     const int tw = juce::jmin (getWidth() - 40, (int) juce::GlyphArrangement::getStringWidth (font (14.5f), toast.text) + 48);
     toast.setBounds (juce::Rectangle<int> (tw, 40).withCentre ({ getWidth() / 2, pageArea.getBottom() - 26 }));
     shine (true);
+    if (keyScreen != nullptr) { keyScreen->setBounds (getLocalBounds()); keyScreen->remake(); }      // after the light
 }
 
 void NebulaTideXEditor::paint (juce::Graphics& g) { backdrop.paint (g); }
@@ -627,6 +634,7 @@ void NebulaTideXEditor::paintOverChildren (juce::Graphics& g)
 //==============================================================================
 void NebulaTideXEditor::timerCallback()
 {
+    followLicence();
     // The panels shared with Nebula Tide 2 close by hiding themselves.
     if (sheet != nullptr && (closing || ! sheet->content->isVisible())) closeSheet();
     if (phoneView != nullptr && phoneView->isVisible() && proc.hasLibrary()) { phoneView->setVisible (false); refreshAll(); }
@@ -646,7 +654,7 @@ void NebulaTideXEditor::timerCallback()
     else if (learning >= 0) toast.left = juce::jmax (toast.left, 30);
 
     if (toast.left > 0 && --toast.left == 0) juce::Desktop::getInstance().getAnimator().fadeOut (&toast, 200);
-    if (sleep != nullptr) { ++ticks; return; }                 // nothing else can be seen
+    if (sleep != nullptr || keyScreen != nullptr) { ++ticks; return; }                 // nothing else can be seen
     if (page >= 0) pages[page]->tick();
     keyStrip.tick();
     dock.tick();
@@ -688,7 +696,7 @@ bool NebulaTideXEditor::keyPressed (const juce::KeyPress& k)
             if (c == '0')                                                       { scaleTo (100); return true; }
         }
     }
-    if (sheet != nullptr || sleep != nullptr) return false;
+    if (sheet != nullptr || sleep != nullptr || keyScreen != nullptr) return false;
     if (k.getModifiers().isCommandDown() || k.getModifiers().isAltDown()) return false;
     if (k == juce::KeyPress::spaceKey) { if (proc.isLoopPlaying()) proc.stopLoop(); else proc.playLoop(); return true; }
     if (k == juce::KeyPress::leftKey)  { keyStrip.step (-1); return true; }
@@ -888,6 +896,75 @@ void NebulaTideXEditor::menu (juce::PopupMenu& m, juce::Rectangle<int> where, st
                      [safe, done] (int r) { if (safe != nullptr && r > 0) done (r); });
 }
 
+void NebulaTideXEditor::openLicence()
+{
+    auto p = std::make_unique<LicencePanel> (proc);
+    const juce::Component::SafePointer<NebulaTideXEditor> safe (this);
+    p->deactivate.onClick = [safe] { juce::MessageManager::callAsync ([safe] { if (auto* e = safe.getComponent()) e->deactivate(); }); };
+    openSheet ("License", std::move (p), 460, LicencePanel::idealHeight + 70, false);
+}
+
+void NebulaTideXEditor::deactivate()
+{
+    confirm ("Deactivate this computer?", "The sound stops and Nebula Tide X asks for a key again. Your sounds, songs and settings stay.", "Deactivate", [this]
+    {
+        say ("Deactivating...", false);
+        const juce::Component::SafePointer<NebulaTideXEditor> safe (this);
+        proc.license.deactivateThisDevice ([safe] (amanorsacstudio::LicenseResult r)
+        {
+            auto* e = safe.getComponent();
+            if (e == nullptr) return;
+            if (r.ok) e->proc.stopAll();                       // the lock waits for silence
+            else      e->say (r.message, true);
+        });
+    });
+}
+
+void NebulaTideXEditor::followLicence()
+{
+    const bool locked = proc.isLocked();
+    if (locked && keyScreen == nullptr)
+    {
+        juce::PopupMenu::dismissAllActiveMenus();
+        if (learning >= 0) { learning = -1; proc.cancelLearn(); }
+        if (sleep != nullptr) openSleep (false);
+        if (sheet != nullptr) closeSheet();
+        proc.stopAll();                                        // nothing waits to burst out when it opens
+        toast.left = 0;
+        toast.setVisible (false);
+        dragOver = false;
+        keyScreen = std::make_unique<KeyScreen> (proc, backdrop);
+        addAndMakeVisible (*keyScreen);
+        keyScreen->setBounds (getLocalBounds());
+        keyScreen->focusKey();
+    }
+    else if (! locked && keyScreen != nullptr)
+    {
+        keyScreen.reset();
+        refreshAll();
+        resized();
+        if (isShowing()) grabKeyboardFocus();
+        say ("Activated. Nebula Tide X is ready.", false);
+    }
+    if (locked || ! proc.needsKey.load() || ticks % 30 != 0) return;
+
+    const auto left = timeLeft (proc.license);
+    if (left != trial.getButtonText() || trial.isVisible() != left.isNotEmpty())
+    {
+        trial.setButtonText (left);
+        trial.setVisible (left.isNotEmpty());
+        resized();
+        edges.repaint();
+    }
+    const int days = proc.license.daysOfOfflineAccessRemaining();
+    if (! warned && left.isEmpty() && proc.license.isLicensed() && days <= 7)
+    {
+        warned = true;
+        say ("Connect to the internet " + (days < 1 ? juce::String ("today") : "within " + juce::String (days) + (days == 1 ? " day" : " days"))
+               + " so Nebula Tide X can renew your license.", true);
+    }
+}
+
 void NebulaTideXEditor::moreMenu()
 {
     juce::PopupMenu m;
@@ -896,6 +973,9 @@ void NebulaTideXEditor::moreMenu()
     m.addSeparator();
    #if ! JUCE_IOS
     m.addItem (3, "Get more loops");                          // not allowed on the App Store
+   #endif
+   #if NEBULA_REQUIRE_LICENSE
+    m.addItem (8, "License");
    #endif
     m.addItem (4, "About Nebula Tide X");
     m.addSeparator();
@@ -908,6 +988,7 @@ void NebulaTideXEditor::moreMenu()
         if (r == 2) openSleep (true);
         if (r == 3) juce::URL (NebulaTideXProcessor::storeUrl).launchInDefaultBrowser();
         if (r == 4) openAbout();
+        if (r == 8) openLicence();
         if (r == 5) { style().stage = ! style().stage; restyle(); }
         if (r == 6) { style().calm = ! style().calm; restyle(); }
         if (r == 7) sizeMenu();
@@ -1074,7 +1155,7 @@ void NebulaTideXEditor::browseFor (int kind)
 
 bool NebulaTideXEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
-    if (sheet != nullptr || sleep != nullptr || out.isDragging()) return false;      // nor what is on its way out
+    if (sheet != nullptr || sleep != nullptr || keyScreen != nullptr || out.isDragging()) return false;      // nor what is on its way out
     for (auto& f : files) if (juce::File (f).hasFileExtension (audioExtensions)) return true;
     return false;
 }

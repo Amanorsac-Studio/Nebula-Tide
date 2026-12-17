@@ -22,6 +22,7 @@
 
 #include "XPages.h"
 #include "XAudio.h"
+#include "XLicence.h"
 #include "../PluginEditor.h"
 
 namespace ntxui
@@ -130,6 +131,9 @@ private:
 
     void openSettings();
     void openAbout();
+    void openLicence();
+    void deactivate();
+    void followLicence();                       // the key screen comes and goes with the lock
     void openSleep (bool);
     void moreMenu();
     // The window: only in the app; in a DAW the host has the last word.
@@ -179,6 +183,9 @@ private:
     ZoneKeyboard keyboard;
     std::unique_ptr<ntxui::Sheet> sheet;
     std::unique_ptr<SleepView> sleep;
+    std::unique_ptr<ntxui::KeyScreen> keyScreen;     // while locked
+    ntxui::Btn trial { "", ntxui::Btn::Look::soft };
+    bool warned = false;
     std::unique_ptr<NebulaTideEditor> phoneView;     // phones: lock screen and the first-run sound install
     std::unique_ptr<juce::FileChooser> chooser;
 

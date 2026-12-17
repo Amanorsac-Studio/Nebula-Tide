@@ -8,6 +8,8 @@
 
 using P = NebulaTideXProcessor;
 static int failures = 0;
+// Everything but --lock is about the app once it is open.
+static std::unique_ptr<P> unlocked() { auto p = std::make_unique<P>(); p->needsKey.store (false); return p; }
 static void check (bool ok, const juce::String& what, const juce::String& detail = {})
 {
     std::cout << (ok ? "  PASS  " : "  FAIL  ") << what << (detail.isEmpty() ? juce::String() : "   [" + detail + "]") << std::endl;
@@ -150,7 +152,7 @@ static int waveTest()
     }
     auto f = out.getChildFile ("wave-three.png"); f.deleteFile(); { juce::FileOutputStream s (f); juce::PNGImageFormat().writeImageToStream (page, s); }
 
-    auto own = std::make_unique<P>();
+    auto own = unlocked();
     own->setRateAndBufferSizeDetails (48000.0, 512); own->prepareToPlay (48000.0, 512);
     std::unique_ptr<juce::AudioProcessorEditor> ed (own->createEditor());
     auto& e = *dynamic_cast<NebulaTideXEditor*> (ed.get());
@@ -438,6 +440,8 @@ static void lookTest (P& p, NebulaTideXEditor& ed)
 
 #include "midi.h"
 #include "asiolost.h"
+#include "shots.h"
+#include "lock.h"
 
 int main (int argc, char* argv[])
 {
@@ -450,7 +454,7 @@ int main (int argc, char* argv[])
         const auto sets = P::setlistFile();
         const bool hadSets = sets.existsAsFile();
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
-        auto own = std::make_unique<P>();
+        auto own = unlocked();
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
         own->setRateAndBufferSizeDetails (48000.0, block); own->prepareToPlay (48000.0, block); pump (1500);
         std::unique_ptr<juce::AudioProcessorEditor> ed (own->createEditor());
@@ -469,7 +473,7 @@ int main (int argc, char* argv[])
     {
         const bool hadSets = P::setlistFile().existsAsFile();
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
-        auto own = std::make_unique<P>();
+        auto own = unlocked();
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
         {
             juce::AudioDeviceManager dm;
@@ -562,7 +566,7 @@ int main (int argc, char* argv[])
     {
         const bool hadSets = P::setlistFile().existsAsFile();
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
-        auto own = std::make_unique<P>();
+        auto own = unlocked();
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
         own->setRateAndBufferSizeDetails (48000.0, 128); own->prepareToPlay (48000.0, 128); pump (6000);
         startTest (*own);
@@ -575,6 +579,8 @@ int main (int argc, char* argv[])
     if (argc > 2 && juce::String (argv[2]) == "--wave") return waveTest();
     if (argc > 2 && juce::String (argv[2]) == "--midi") return midiTest();
     if (argc > 2 && juce::String (argv[2]) == "--asio-lost") return asioLostTest();
+    if (argc > 2 && juce::String (argv[2]) == "--shots") return shots();
+    if (argc > 2 && juce::String (argv[2]) == "--lock") return lockTest();
 
     std::cout << "Audio drivers" << std::endl;
     {
@@ -595,7 +601,7 @@ int main (int argc, char* argv[])
     const auto keep = had ? setFile.loadFileAsString() : juce::String();
 
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
-    auto proc = std::make_unique<P>();
+    auto proc = unlocked();
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     auto& p = *proc;
     p.setRateAndBufferSizeDetails (48000.0, block);

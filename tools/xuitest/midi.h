@@ -18,7 +18,7 @@ static Msg off (int at, int note, int ch = 1) { return { at, juce::MidiMessage::
 static std::unique_ptr<P> make (bool plugin)
 {
     juce::AudioProcessor::setTypeOfNextNewPlugin (plugin ? juce::AudioProcessor::wrapperType_VST3 : juce::AudioProcessor::wrapperType_Standalone);
-    auto p = std::make_unique<P>();
+    auto p = unlocked();
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     p->setRateAndBufferSizeDetails (48000.0, block);
     p->prepareToPlay (48000.0, block);

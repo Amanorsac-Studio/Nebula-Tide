@@ -74,7 +74,7 @@ jobs:
 
       - name: Configure (Intel + Apple silicon, macOS 10.13+)
         run: >
-          cmake -S . -B build-mac -G Xcode -DNEBULA_BUILD_X=ON
+          cmake -S . -B build-mac -G Xcode -DNEBULA_BUILD_X=ON -DNEBULA_X_REQUIRE_LICENSE=ON
           -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
 
       - name: Build

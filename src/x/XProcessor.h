@@ -29,6 +29,7 @@ public:
     ~NebulaTideXProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override                { finishing.store (false); }
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     juce::AudioProcessorEditor* createEditor() override;
     const juce::String getName() const override { return "Nebula Tide X"; }
@@ -90,6 +91,16 @@ public:
     static juce::File userLoopsDir();
     // Where more loops can be bought. Not shown on iOS (App Store 3.1.3).
     static constexpr const char* storeUrl = "https://amanorsac.studio/store";
+    static constexpr const char* productUrl = "https://amanorsac.studio/nebulatidex";
+
+    // ── License ──────────────────────────────────────────────────────
+    // Locked: silent, deaf to MIDI, and the window shows only the key screen.
+    // A license that runs out while something is playing waits for it to end.
+    bool isLocked() const { return needsKey.load() && ! license.isLicensed() && ! finishing.load(); }
+    std::atomic<bool> needsKey { NEBULA_REQUIRE_LICENSE != 0 };
+
+    // The biggest file that can be brought in: ten minutes at the highest quality, and some room.
+    static constexpr juce::int64 maxImportBytes = 600LL * 1024 * 1024;
 
     // ── Tempo ────────────────────────────────────────────────────────
     // Unlocked, every loop plays at its own tempo, untouched; changing the
@@ -319,6 +330,7 @@ private:
     void drainSeen();
     std::atomic<juce::int64> samplesDone { 0 };
     bool forRendering = false;
+    std::atomic<bool> finishing { false };              // audible in the last block
     juce::StringArray fxOrder;                          // names, as arranged by hand; empty = by kind
     std::atomic<bool> forgetWaiting { false };
     juce::String waitingFx;                             // tapped before it had loaded

@@ -27,6 +27,7 @@
 #include "LicenseCrypto.h"
 
 #include <atomic>
+#include <cmath>
 #include <functional>
 #include <vector>
 
@@ -71,8 +72,10 @@ public:
         // behind, and what an expired grace window decays to. Re-run the
         // activation heartbeat now rather than making someone sit in front of
         // the activation screen until the hourly timer comes round; it costs
-        // no device seat (see activate()).
-        if (licenseKey.isNotEmpty() && ! isLicensed())
+        // no device seat (see activate()). X also renews a proof that is getting
+        // old: an app opened for an hour at a time never reaches the timer.
+        const bool stale = product::named && juce::Time::currentTimeMillis() - proofIssuedAt > 12LL * 60 * 60 * 1000;
+        if (licenseKey.isNotEmpty() && (! isLicensed() || stale))
             activate (licenseKey, {});
 
         // Re-validate periodically so a long-running DAW session's offline
@@ -95,8 +98,12 @@ public:
      */
     static juce::String defaultBaseUrl()
     {
+       #if NEBULA_X && ! JUCE_DEBUG
+        return "https://amanorsac.studio";           // a shipped copy talks to nobody else
+       #else
         auto fromEnv = juce::SystemStats::getEnvironmentVariable ("AMANORSAC_LICENSE_URL", {});
         return fromEnv.isNotEmpty() ? fromEnv : "https://amanorsac.studio";
+       #endif
     }
 
     juce::String getBaseUrl() const { return baseUrl; }
@@ -143,9 +150,29 @@ public:
                 self->licenseKey = key;
 
                 const auto proof = r.body.getProperty ("proof", "").toString();
+                self->refusal = Refusal::none;
                 if (proof.isNotEmpty() && self->adoptProof (proof))
                 {
                     self->persistLicenseKey();
+                    self->ended = false;
+                    self->notice.clear();
+                }
+                else if (self->refusal == Refusal::otherProduct)
+                {
+                    // A real key, for something else. Asking took one of its
+                    // computers, so hand that back, unless this key is the one
+                    // keeping the app open.
+                    self->licenseKey = previousKey;
+                    if (! (self->isLicensed() && previousKey == key)) self->release (key);
+                    r = LicenseResult::failure (juce::String ("That key is for a different Amanorsac app. ") + product::name
+                                                  + " has its own key, listed under My Apps.", "other_product", r.httpStatus);
+                }
+                else if (self->refusal == Refusal::productNotNamed)
+                {
+                    self->licenseKey = previousKey;
+                    if (! (self->isLicensed() && previousKey == key)) self->release (key);
+                    r = LicenseResult::failure (juce::String ("The license server didn't say which app that key is for, so ") + product::name
+                                                  + " can't accept it yet. Contact support at amanorsac.studio.", "product_not_named", r.httpStatus);
                 }
                 else
                 {
@@ -155,8 +182,8 @@ public:
                     // key compiled in isn't the one the server signs with.
                     // Say what is actually wrong instead of reporting success
                     // and leaving someone locked out with no explanation.
-                    r = LicenseResult::failure ("This license couldn't be verified by this version of "
-                                                "Nebula Tide. Please install the latest version and try again.",
+                    r = LicenseResult::failure (juce::String ("This license couldn't be verified by this version of ")
+                                                + juce::String (product::name) + ". Please install the latest version and try again.",
                                                 "proof_not_verified", r.httpStatus);
                 }
             }
@@ -164,6 +191,15 @@ public:
             {
                 r.message = "This license is already active on the maximum number of devices. "
                             "Deactivate one from within the plugin on that machine, or contact support.";
+                if (product::named) r.message = whereItIsActive (r.body);
+            }
+            else if (product::named && key == self->licenseKey && (r.code == "license_expired" || r.code == "trial_used_on_device"))
+            {
+                // It has ended. The proof goes and the hourly asking stops; the
+                // key stays, because buying the app after a trial keeps it.
+                self->dropProof();
+                self->ended = true;
+                self->notice = r.message;
             }
 
             if (cb) cb (r);
@@ -229,6 +265,14 @@ public:
         return (int) ((proofGraceUntil - now) / (24LL * 60LL * 60LL * 1000LL));
     }
 
+    /** A trial or a beta: when it ends (0 = it doesn't), and which it is. */
+    juce::int64 getLicenseEndsAt() const noexcept { return proofValid ? endsAt : 0; }
+    juce::String getLicenseKind() const { return proofValid ? kind : juce::String(); }
+    int daysUntilEnd() const { return (int) std::ceil ((double) (getLicenseEndsAt() - juce::Time::currentTimeMillis()) / 86400000.0); }
+
+    /** Why a licence that was working has stopped, in words for the customer. */
+    juce::String getNotice() const { return notice; }
+
     bool isOfflineProofExpiring() const
     {
         if (! proofValid)
@@ -290,7 +334,10 @@ private:
             return LicenseResult::failure ("Couldn't reach the license server. Check your connection.",
                                            "network_error", 0);
 
-        const auto text = stream->readEntireStreamAsString();
+        // An answer is a few hundred bytes. Whatever sends more than this is not the licence server.
+        juce::MemoryBlock reply;
+        stream->readIntoMemoryBlock (reply, 64 * 1024);
+        const auto text = reply.toString();
         const auto parsed = juce::JSON::parse (text);
 
         LicenseResult r;
@@ -324,7 +371,7 @@ private:
     void timerCallback() override
     {
         recomputeLicensedFlag();   // catches the boundary even with no network at all
-        if (licenseKey.isNotEmpty())
+        if (licenseKey.isNotEmpty() && ! ended)
             activate (licenseKey, {});   // silent re-validation; refreshes the cached proof
     }
 
@@ -354,6 +401,12 @@ private:
     //  persistence
     //==========================================================================
 
+   #if AMANORSAC_LICENSE_TEST
+public:
+    static juce::File& testFolder() { static juce::File f; return f; }
+    void hourPasses() { timerCallback(); }
+private:
+   #endif
     static juce::File appDataDir()
     {
        #if JUCE_WINDOWS
@@ -366,7 +419,10 @@ private:
        #else
         auto base = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
        #endif
-        auto dir = base.getChildFile ("Amanorsac Studio").getChildFile ("Nebula Tide");
+       #if AMANORSAC_LICENSE_TEST
+        base = testFolder();
+       #endif
+        auto dir = base.getChildFile ("Amanorsac Studio").getChildFile (product::name);
         dir.createDirectory();
         return dir;
     }
@@ -425,11 +481,39 @@ private:
     void clearLicense()
     {
         licenseKey.clear();
-        proofValid = false;
-        proofExpiresAt = proofGraceUntil = proofIssuedAt = 0;
         keyFile().deleteFile();
+        notice.clear();
+        ended = false;
+        dropProof();
+    }
+
+    void dropProof()
+    {
+        proofValid = false;
+        proofExpiresAt = proofGraceUntil = proofIssuedAt = endsAt = 0;
+        kind.clear();
         proofFile().deleteFile();
         recomputeLicensedFlag();
+    }
+
+    // Gives back the computer a key has just taken.
+    void release (const juce::String& key)
+    {
+        auto* obj = new juce::DynamicObject();
+        obj->setProperty ("licenseKey", key);
+        obj->setProperty ("deviceKey", deviceKey);
+        request ("POST", "/licenses/deactivate", juce::var (obj), {});
+    }
+
+    static juce::String whereItIsActive (const juce::var& body)
+    {
+        juce::StringArray names;
+        if (auto* list = body.getProperty ("devices", {}).getArray())
+            for (int i = 0; i < juce::jmin (4, list->size()); ++i)
+                if (const auto n = list->getReference (i).getProperty ("device_name", "").toString().trim().substring (0, 40); n.isNotEmpty())
+                    names.add (n);
+        return "This key is already in use on " + (names.isEmpty() ? juce::String ("as many computers as it allows") : names.joinIntoString (" and "))
+                 + ". Deactivate it there, or remove that computer under My Apps at amanorsac.studio.";
     }
 
     /**
@@ -451,9 +535,21 @@ private:
             || body.getProperty ("licenseKey", "").toString() != licenseKey)
             return false;
 
+        if (product::named)
+        {
+            const auto app = body.getProperty ("app", "").toString();
+            if (app != product::appId)
+            {
+                refusal = app.isEmpty() ? Refusal::productNotNamed : Refusal::otherProduct;
+                return false;
+            }
+        }
+
         proofExpiresAt  = (juce::int64) body.getProperty ("expiresAt", 0);
         proofGraceUntil = (juce::int64) body.getProperty ("graceUntil", 0);
         proofIssuedAt   = (juce::int64) body.getProperty ("issuedAt", 0);
+        endsAt          = juce::jmax ((juce::int64) 0, (juce::int64) body.getProperty ("licenseEndsAt", 0));
+        kind            = body.getProperty ("licenseKind", "").toString().substring (0, 16);
         proofValid = true;
         recomputeLicensedFlag();
 
@@ -499,7 +595,10 @@ private:
     juce::String licenseKey;
 
     bool proofValid { false };
-    juce::int64 proofExpiresAt { 0 }, proofGraceUntil { 0 }, proofIssuedAt { 0 };
+    juce::int64 proofExpiresAt { 0 }, proofGraceUntil { 0 }, proofIssuedAt { 0 }, endsAt { 0 };
+    juce::String kind, notice;
+    bool ended { false };                          // the server said so; asking again each hour would not change it
+    enum class Refusal { none, otherProduct, productNotNamed } refusal { Refusal::none };
 
     // The only field the audio thread may touch - see isLicensed().
     std::atomic<bool> licensedFlag { false };

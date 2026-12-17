@@ -1680,7 +1680,7 @@ void SettingsPanel::resized()
 
         case pageSystem: default:
         {
-           #if NEBULA_REQUIRE_LICENSE
+           #if NEBULA_REQUIRE_LICENSE && ! NEBULA_X
             licenseHeading.setBounds (area.removeFromTop (18));
             licenseStatus.setBounds (area.removeFromTop (22));
             deactivateBtn.setBounds (area.removeFromTop (30).removeFromLeft (230).reduced (0, 2));

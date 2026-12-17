@@ -109,7 +109,7 @@ static int asioLostTest()
     RegCreateKeyExW (classes, ("clsid\\" + id + "\\InprocServer32").toWideCharPointer(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr, &k, nullptr); text (nullptr, "pretend.dll");
 
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
-    auto own = std::make_unique<P>();
+    auto own = unlocked();
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
     {
         juce::AudioDeviceManager dm;

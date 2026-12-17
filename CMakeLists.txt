@@ -217,6 +217,7 @@ if(NEBULA_BUILD_X)
         src/x/XEditor.cpp
         src/x/XPages.cpp
         src/x/XAudio.cpp
+        src/x/XLicence.cpp
         src/x/XTheme.cpp
         src/x/XGlass.cpp
     )
@@ -272,9 +273,14 @@ if(NEBULA_BUILD_X)
     file(GLOB NEBULA_X_FONTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/*.ttf")
     juce_add_binary_data(NebulaTideXFonts HEADER_NAME XFontData.h NAMESPACE XFontData SOURCES ${NEBULA_X_FONTS})
 
-    # X has no product on the licence server yet, so it runs without a key
-    # until one exists. Turn this on once it does.
-    option(NEBULA_X_REQUIRE_LICENSE "Require a license key for Nebula Tide X" OFF)
+    # The Mac app asks for a key; Windows and Android don't (the studio's choice,
+    # 17 December 2026). Turn it on by hand to run the lock's own test on Windows.
+    if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        set(NEBULA_X_LOCKED ON)
+    else()
+        set(NEBULA_X_LOCKED OFF)
+    endif()
+    option(NEBULA_X_REQUIRE_LICENSE "Require a license key for Nebula Tide X" ${NEBULA_X_LOCKED})
 
     target_compile_definitions(NebulaTideX PRIVATE
         NEBULA_X=1
@@ -317,6 +323,17 @@ if(NEBULA_BUILD_X)
         else()
             message(STATUS "Nebula Tide X: ASIO off, no SDK found")
         endif()
+    endif()
+
+    # ── NebulaXLicenceTest: X's license client against a pretend server ──
+    # Makes its own signing key each run; the real one never leaves the server.
+    if(WIN32)
+        juce_add_console_app(NebulaXLicenceTest PRODUCT_NAME "NebulaXLicenceTest")
+        target_sources(NebulaXLicenceTest PRIVATE tools/xlicence/main.cpp)
+        target_compile_definitions(NebulaXLicenceTest PRIVATE
+            JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 NEBULA_X=1 AMANORSAC_LICENSE_TEST=1)
+        target_link_libraries(NebulaXLicenceTest PRIVATE bcrypt crypt32
+            juce::juce_cryptography juce::juce_events juce::juce_core juce::juce_recommended_config_flags)
     endif()
 
     # ── NebulaXTest: offline checks for the loop engine ──

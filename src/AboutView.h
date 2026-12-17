@@ -165,7 +165,11 @@ private:
         // store customer at a website to manage a purchase is the kind of
         // thing App Review rejects.
         t << "Your licence covers use on two machines; move one from My Apps at\n"
+         #if NEBULA_X
+          << "amanorsac.studio, or open License in the menu on this one.\n";
+         #else
           << "amanorsac.studio, or use DEACTIVATE THIS DEVICE in Settings.\n";
+         #endif
        #endif
        #if NEBULA_X
         auto lines = juce::StringArray::fromLines (t);
