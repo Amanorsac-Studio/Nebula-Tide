@@ -53,6 +53,8 @@ NebulaTideXProcessor::NebulaTideXProcessor (bool onlyToRender)
         sets = xset::fromV2 (userContentDir().getParentDirectory().getChildFile ("Setlists.json"));
     if (sets.isEmpty())
         sets.add ({ "My set", {} });
+    for (auto& set : sets)                                       // loops that were renamed
+        for (auto& song : set.songs) song.loop = ntx::currentLoopName (song.loop);
     onSetlistStep = [this] (int direction) { stepSong (direction); };
 
     nextThumb();
@@ -167,9 +169,10 @@ juce::AudioFormatReader* NebulaTideXProcessor::readerFor (const ntx::LoopInfo& i
 
 int NebulaTideXProcessor::findLoop (const juce::String& name) const
 {
-    if (name.isNotEmpty())
-        for (int i = 0; i < loops.size(); ++i)
-            if (loops.getReference (i).name.equalsIgnoreCase (name)) return i;
+    if (name.isEmpty()) return -1;
+    const auto now = ntx::currentLoopName (name);                 // a name saved before a loop was renamed
+    for (int i = 0; i < loops.size(); ++i)
+        if (loops.getReference (i).name.equalsIgnoreCase (now)) return i;
     return -1;
 }
 

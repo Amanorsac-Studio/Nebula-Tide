@@ -228,7 +228,7 @@ int main (int argc, char** argv)
 
     if (out != juce::File() && out.createDirectory())
         for (auto& f : files)
-            for (const char* pick : { "African Praise - Loop 07", "Reggae - Mma Mma", "Slow Worship - Loop 01", "Contemporary Praise - Friend Of God" })
+            for (const char* pick : { "African Praise - Loop 07", "Reggae - Loop 03", "Slow Worship - Loop 01", "Contemporary Praise - Loop 04" })
                 if (f.getFileName().startsWith (pick))
                 {
                     auto d = load (f);

@@ -24,6 +24,7 @@
 #include <juce_core/juce_core.h>
 #include <functional>
 #include <vector>
+#include "LoopNames.h"
 
 namespace xnotes
 {
@@ -155,7 +156,7 @@ public:
             const int slot = rest.upToFirstOccurrenceOf (" ", false, false).getIntValue();
             const auto name = rest.fromFirstOccurrenceOf (" ", false, false);
             if (k < 0 || k >= numMapped || slot < 0 || slot >= slotsFor[k] || name.isEmpty()) continue;
-            slots[k][(size_t) slot] = { name, true };
+            slots[k][(size_t) slot] = { k == loop ? ntx::currentLoopName (name) : name, true };
         }
     }
 

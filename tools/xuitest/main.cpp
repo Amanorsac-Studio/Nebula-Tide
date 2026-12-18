@@ -442,6 +442,7 @@ static void lookTest (P& p, NebulaTideXEditor& ed)
 #include "asiolost.h"
 #include "shots.h"
 #include "lock.h"
+#include "names.h"
 
 int main (int argc, char* argv[])
 {
@@ -581,6 +582,7 @@ int main (int argc, char* argv[])
     if (argc > 2 && juce::String (argv[2]) == "--asio-lost") return asioLostTest();
     if (argc > 2 && juce::String (argv[2]) == "--shots") return shots();
     if (argc > 2 && juce::String (argv[2]) == "--lock") return lockTest();
+    if (argc > 2 && juce::String (argv[2]) == "--names") return namesTest();
 
     std::cout << "Audio drivers" << std::endl;
     {
