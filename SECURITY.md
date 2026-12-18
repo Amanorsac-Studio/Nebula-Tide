@@ -14,8 +14,8 @@ https://amanorsac.studio rather than opening a public issue.
 - The key and the statement are stored encrypted, per user, in the product's
   own folder. The computer's id is random; nothing is read from the hardware.
 - A release build of Nebula Tide X talks to `https://amanorsac.studio` only.
-- Nebula Tide X asks for a key on macOS only. On Windows and Android it opens
-  without one (`NEBULA_X_REQUIRE_LICENSE` is off there by default).
+- Nebula Tide X asks for a key on macOS and Windows. On Android it opens
+  without one.
 
 ## What the app reads from outside
 
@@ -30,7 +30,7 @@ https://amanorsac.studio rather than opening a public issue.
 
 Go through this before any installer is given to somebody.
 
-- [ ] macOS: a computer without a key shows the key screen and makes no sound. Windows and Android: it opens and plays with no key screen and no License item in the menu
+- [ ] macOS and Windows: a computer without a key shows the key screen and makes no sound. Android: it opens and plays with no key screen and no License item in the menu
 - [ ] `NebulaXLicenceTest` and the other tests pass; `NebulaXUiTest <folder> --lock` passes in a build with `NEBULA_X_REQUIRE_LICENSE=ON`
 - [ ] The acceptance tests of the license standard (A1 to A12) pass against the live server with a real key
 - [ ] The public key is in the binary exactly once, and no `localhost` fallback is

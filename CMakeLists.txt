@@ -273,9 +273,9 @@ if(NEBULA_BUILD_X)
     file(GLOB NEBULA_X_FONTS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/*.ttf")
     juce_add_binary_data(NebulaTideXFonts HEADER_NAME XFontData.h NAMESPACE XFontData SOURCES ${NEBULA_X_FONTS})
 
-    # The Mac app asks for a key; Windows and Android don't (the studio's choice,
-    # 17 December 2026). Turn it on by hand to run the lock's own test on Windows.
-    if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    # The Mac and Windows apps ask for a key; Android doesn't (the studio's
+    # choice, December 2026).
+    if(WIN32 OR (APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS"))
         set(NEBULA_X_LOCKED ON)
     else()
         set(NEBULA_X_LOCKED OFF)
