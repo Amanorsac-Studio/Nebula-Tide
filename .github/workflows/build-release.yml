@@ -331,7 +331,7 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
 
       - name: Fetch JUCE (same path the project expects)
-        run: git clone --depth 1 --branch 8.0.6 https://github.com/juce-framework/JUCE.git build/_deps/juce-src
+        run: git clone --depth 1 --branch 8.0.15 https://github.com/juce-framework/JUCE.git build/_deps/juce-src
 
       # the library is packed INTO the APK as assets; the app copies it out on
       # first launch (no downloads after install)

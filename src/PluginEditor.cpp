@@ -511,7 +511,10 @@ NebulaTideEditor::NebulaTideEditor (NebulaTideProcessor& p)
     : AudioProcessorEditor (p), processor (p)
 {
     setLookAndFeel (&lnf);
-#if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+    // OpenGL is used on Windows and Linux only. On macOS Apple's deprecated
+    // OpenGL layer gave some customers a blank window; CoreGraphics draws this
+    // UI fast enough and never fails that way.
+#if JUCE_WINDOWS || JUCE_LINUX
     openGL.setContinuousRepainting (false);
     openGL.attachTo (*this);
 #endif
@@ -684,7 +687,7 @@ NebulaTideEditor::NebulaTideEditor (NebulaTideProcessor& p)
 
 NebulaTideEditor::~NebulaTideEditor()
 {
-#if JUCE_WINDOWS || JUCE_MAC || JUCE_LINUX
+#if JUCE_WINDOWS || JUCE_LINUX
     openGL.detach();
 #endif
     setLookAndFeel (nullptr);
