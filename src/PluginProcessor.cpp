@@ -189,6 +189,8 @@ juce::File NebulaTideProcessor::userLibraryDir()
 void NebulaTideProcessor::reloadLibrary()
 {
     stopAll();
+    // A decode in flight is reading the containers scanPresets() deletes.
+    loadPool.removeAllJobs (true, 30000);
     scanPresets();          // clears and rescans pads, fx, textures, manifest
 }
 
@@ -840,6 +842,7 @@ void NebulaTideProcessor::fadeOutLayer (int layer, float seconds)
     const float rate = 1.0f / (float) juce::jmax (1.0, (double) seconds * deviceSampleRate);
     for (auto& v : voices)
         if (v.layer == layer) { v.targetGain = 0.0f; v.rate = rate; }
+    (layer == 0 ? padLoadGen : blendLoadGen).fetch_add (1);   // and drop one still loading
 }
 
 void NebulaTideProcessor::startSource (const PresetSource& src, int layer, float seconds)
@@ -849,6 +852,7 @@ void NebulaTideProcessor::startSource (const PresetSource& src, int layer, float
     // Each layer has its own generation counter, so starting the second
     // preset does not cancel a load of the first that is still in flight.
     layer = juce::jlimit (0, 1, layer);
+    clearFinishedSleepTimer();
     auto& genCounter = (layer == 0) ? padLoadGen : blendLoadGen;
     const int gen = genCounter.fetch_add (1) + 1;
     const PresetSource source = src;
@@ -864,10 +868,9 @@ void NebulaTideProcessor::startSource (const PresetSource& src, int layer, float
         juce::AudioBuffer<float> loaded ((int) reader->numChannels, (int) reader->lengthInSamples);
         reader->read (&loaded, 0, (int) reader->lengthInSamples, 0, true, true);
 
-        if (gen != genCounter.load())   // user already clicked something newer
-            return;
-
         const juce::SpinLock::ScopedLockType sl (voiceLock);
+        if (gen != genCounter.load())   // stopped, or something newer was clicked
+            return;
 
         // Where the drone has got to, taken from whichever voice is currently
         // loudest. Starting the new key from the top of its file instead makes
@@ -898,7 +901,7 @@ void NebulaTideProcessor::startSource (const PresetSource& src, int layer, float
         auto& v = voices[slot];
         v.layer = layer;
         v.rate = rate;
-        v.buffer = std::move (loaded);
+        std::swap (v.buffer, loaded);   // the old audio is freed after the lock
         v.sourceSampleRate = reader->sampleRate;
 
         const int len = v.buffer.getNumSamples();
@@ -1059,6 +1062,8 @@ void NebulaTideProcessor::triggerAux (int cat, int index)
     if (cat < 0 || cat > 1 || index < 0 || index >= list.size())
         return;
 
+    clearFinishedSleepTimer();
+
     // update selection immediately (UI), decode in the background (no freeze)
     auxIndex[cat].store (index);
     const int gen = auxLoadGen[cat].fetch_add (1) + 1;
@@ -1073,12 +1078,11 @@ void NebulaTideProcessor::triggerAux (int cat, int index)
         juce::AudioBuffer<float> loaded ((int) reader->numChannels, (int) reader->lengthInSamples);
         reader->read (&loaded, 0, (int) reader->lengthInSamples, 0, true, true);
 
-        if (gen != auxLoadGen[cat].load())   // superseded by a newer click
-            return;
-
         const juce::SpinLock::ScopedLockType sl (voiceLock);
+        if (gen != auxLoadGen[cat].load())   // stopped, or superseded by a newer click
+            return;
         auto& v = auxVoices[cat];
-        v.buffer = std::move (loaded);
+        std::swap (v.buffer, loaded);   // the old audio is freed after the lock
         v.sourceSampleRate = reader->sampleRate;
         v.position = 0.0;
         v.gain = 0.0f;
@@ -1094,6 +1098,7 @@ void NebulaTideProcessor::stopAux (int cat)
 {
     if (cat < 0 || cat > 1) return;
     const juce::SpinLock::ScopedLockType sl (voiceLock);
+    auxLoadGen[cat].fetch_add (1);      // and drop one still loading
     auxVoices[cat].targetGain = 0.0f;
 }
 
@@ -1123,6 +1128,8 @@ void NebulaTideProcessor::toggleAux (int cat)
 void NebulaTideProcessor::stopAll()
 {
     const juce::SpinLock::ScopedLockType sl (voiceLock);
+    // Anything still loading must not start after the stop.
+    cancelLoads();
     const float rate = 1.0f / (float) juce::jmax (1.0, (double) fadeSecondsFor ("fade") * deviceSampleRate);
     for (auto& v : voices)
         { v.targetGain = 0.0f; v.rate = rate; }
@@ -1153,7 +1160,8 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     auto dispatch = [this, offline] (std::function<void()> fn)
     {
         if (offline) fn();
-        else juce::MessageManager::callAsync (std::move (fn));
+        else juce::MessageManager::callAsync ([alive = std::weak_ptr<int> (lifeToken), fn = std::move (fn)]
+             { if (! alive.expired()) fn(); });
     };
 
     // ── MIDI control ──
@@ -1217,10 +1225,14 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             const int n = m.getNoteNumber();
             if (m.isAllNotesOff())
             {
-                heldNotes.store (0);
+                // It is a controller, not a note, so it has no key zone to test:
+                // what matters is whether a key was being held.
+                if (heldNotes.exchange (0) > 0 && noteGate.load())
+                    dispatch ([this] { if (heldNotes.load() == 0) stopAll(); });
                 for (auto& h : heldKeys) h.store (false);
+                continue;
             }
-            else if (n >= 0 && n < 128)
+            if (n >= 0 && n < 128)
             {
                 heldKeys[n].store (false);
                 if (countsAsKey (m) && heldNotes.load() > 0) heldNotes.fetch_sub (1);
@@ -1568,6 +1580,7 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                         for (auto& v : voices)    v.targetGain = 0.0f;
                         for (auto& v : auxVoices) v.targetGain = 0.0f;
                     }
+                    cancelLoads();
                     currentPad.store (-1);
                     sleepFinished.store (true);
                 }
@@ -1619,6 +1632,14 @@ void NebulaTideProcessor::setSleepTimer (int minutes)
     sleepMinutes.store (juce::jmax (0, minutes));
     sleepEndMs.store (minutes > 0 ? (double) juce::Time::currentTimeMillis() + minutes * 60000.0 : 0.0);
     sleepFinished.store (false);
+}
+
+// The end of the timer holds the output at silence. Playing something is the
+// person saying the night is over, so the finished timer lets go.
+void NebulaTideProcessor::clearFinishedSleepTimer()
+{
+    if (sleepEndMs.load() > 0.0 && sleepRemainingMs() <= 0.0)
+        setSleepTimer (0);
 }
 
 double NebulaTideProcessor::sleepRemainingMs() const
@@ -1708,7 +1729,11 @@ void NebulaTideProcessor::setStateInformation (const void* data, int size)
         // offline render instances never pump the message queue — processBlock
         // picks this up and restores synchronously on the first block
         pendingRestorePad.store (pad);
-        juce::MessageManager::callAsync ([this, pad] { selectPad (pad); });
+        // Hosts often delete an instance before the queue runs.
+        juce::MessageManager::callAsync ([this, pad, alive = std::weak_ptr<int> (lifeToken)]
+        {
+            if (! alive.expired()) selectPad (pad);
+        });
     }
 }
 

@@ -147,7 +147,7 @@ jobs:
     if: ${{ !startsWith(github.ref, 'refs/heads/ci-') }}
     permissions:
       contents: write   # makes the build release
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       HAS_MAC_SIGNING: ${{ secrets.MAC_CERT_P12 != '' }}
     steps:
@@ -360,7 +360,22 @@ jobs:
           chmod +x scripts/postinstall
 
           mkdir -p dist
-          pkgbuild --root pkgroot --scripts scripts --identifier com.nebulatide.app \
+          # Left to itself the installer "updates" any copy of the app it finds
+          # elsewhere on the disk instead of putting one in Applications.
+          pkgbuild --analyze --root pkgroot parts.plist
+          i=0
+          while /usr/libexec/PlistBuddy -c "Print :$i" parts.plist > /dev/null 2>&1; do
+            for k in BundleIsRelocatable BundleIsVersionChecked; do
+              if /usr/libexec/PlistBuddy -c "Print :$i:$k" parts.plist > /dev/null 2>&1; then
+                /usr/libexec/PlistBuddy -c "Set :$i:$k false" parts.plist
+              fi
+            done
+            i=$((i + 1))
+          done
+          [ "$i" -ge 3 ] || { echo "::error::expected app, VST3 and AU, found $i bundles"; exit 1; }
+          # Its own receipt: sharing version 1's made macOS treat this as an
+          # upgrade of version 1, which it installs beside.
+          pkgbuild --root pkgroot --component-plist parts.plist --scripts scripts --identifier com.amanorsac.nebulatide.pkg \
                    --version "$V" --install-location / "dist/NebulaTide-$V-macOS.pkg"
 
       - name: Package zips
@@ -641,7 +656,7 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
 
       - name: Fetch JUCE (same path the project expects)
-        run: git clone --depth 1 --branch 8.0.15 https://github.com/juce-framework/JUCE.git build/_deps/juce-src
+        run: git clone --depth 1 --branch 8.0.6 https://github.com/juce-framework/JUCE.git build/_deps/juce-src
 
       # the library is packed INTO the APK as assets; the app copies it out on
       # first launch (no downloads after install)

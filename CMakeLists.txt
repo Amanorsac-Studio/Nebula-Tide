@@ -8,7 +8,7 @@ include(FetchContent)
 FetchContent_Declare(
     JUCE
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG 8.0.15
+    GIT_TAG 8.0.6
     GIT_SHALLOW TRUE
 )
 FetchContent_MakeAvailable(JUCE)
@@ -188,3 +188,13 @@ target_link_libraries(NebulaTest PRIVATE
     juce::juce_events
     juce::juce_core
 )
+
+# ── NebulaEngineTest: drives the real processor, no window ──
+# Windows only: it is a local check, and the release jobs do not need it.
+if(WIN32)
+    add_executable(NebulaEngineTest tools/test/engine.cpp)
+    target_compile_features(NebulaEngineTest PRIVATE cxx_std_17)
+    target_compile_definitions(NebulaEngineTest PRIVATE $<TARGET_PROPERTY:NebulaTide,COMPILE_DEFINITIONS>)
+    target_include_directories(NebulaEngineTest PRIVATE $<TARGET_PROPERTY:NebulaTide,INCLUDE_DIRECTORIES>)
+    target_link_libraries(NebulaEngineTest PRIVATE NebulaTide)
+endif()

@@ -62,6 +62,15 @@ namespace detail
                                    "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-").trim();
     }
 
+    // A shared preset is a file from a stranger. The aux filenames inside it
+    // are only accepted as plain audio filenames: a path, or anything that is
+    // not a sound, could be written outside the folder it belongs in.
+    inline bool isSafeAuxName (const juce::String& n)
+    {
+        return n.isNotEmpty() && ! n.containsAnyOf ("/\\:") && ! n.startsWithChar ('.')
+            && juce::File::createFileWithoutCheckingPath (n).hasFileExtension ("wav;mp3;ogg;flac;aiff;aif");
+    }
+
     // Decode whatever the source is and re-encode it as FLAC.
     inline bool toFlac (const juce::File& src, const juce::File& dest, juce::String& error)
     {
@@ -204,7 +213,11 @@ inline juce::Result writePack (const juce::File& dest, const Meta& metaIn,
 
     double progress = 0.0;
     if (! builder.writeToStream (*out, &progress))
+    {
+        out.reset();
+        dest.deleteFile();      // half a preset is worse than none
         return juce::Result::fail ("Could not finish writing " + dest.getFileName());
+    }
 
     return juce::Result::ok();
 }
@@ -236,6 +249,8 @@ inline juce::Result peekPack (const juce::File& src, Contents& out)
     // comes back as a void var, whose toString() is already empty.
     out.meta.fxName  = obj->getProperty ("fx").toString();
     out.meta.texName = obj->getProperty ("texture").toString();
+    if (! detail::isSafeAuxName (out.meta.fxName))  out.meta.fxName = {};
+    if (! detail::isSafeAuxName (out.meta.texName)) out.meta.texName = {};
     out.meta.name  = obj->getProperty ("name").toString();
     out.meta.maker = obj->getProperty ("maker").toString();
     out.meta.colour = juce::Colour::fromString ("ff" + obj->getProperty ("colour").toString());

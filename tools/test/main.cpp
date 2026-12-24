@@ -1078,6 +1078,25 @@ static void testPresetSharing()
                "an aux sound the person already has is left alone");
     }
 
+    // A shared preset comes from a stranger: the names inside it must not be
+    // able to steer a file out of the folder it belongs in.
+    for (const juce::String bad : { "../../escaped.wav", "..\\..\\escaped.wav", "C:/escaped.wav", "run.bat" })
+    {
+        auto evil = tmp.getChildFile (juce::String ("evil") + presetshare::extension);
+        evil.deleteFile();
+        juce::MemoryBlock junkData ("x", 1);
+        const juce::String json = "{\"format\":1,\"name\":\"Evil\",\"colour\":\"112233\",\"fx\":"
+                                    + juce::JSON::toString (juce::var (bad)) + "}";
+        juce::ZipFile::Builder zb;
+        zb.addEntry (new juce::MemoryInputStream (json.toRawUTF8(), json.getNumBytesAsUTF8(), true), 0, "preset.json", {});
+        zb.addEntry (new juce::MemoryInputStream (junkData, true), 0, "C.flac", {});
+        zb.addEntry (new juce::MemoryInputStream (junkData, true), 0, "aux/fx_" + bad, {});
+        { juce::FileOutputStream os (evil); zb.writeToStream (os, nullptr); }
+        presetshare::Contents c;
+        presetshare::peekPack (evil, c);
+        check (! c.hasFx, "an unsafe effect name in a shared preset is ignored", bad);
+    }
+
     // Renaming on import, for when a name is already taken.
     presetshare::Contents renamed;
     auto r2 = presetshare::readPack (pack, userDir, renamed, "Borrowed Pad");

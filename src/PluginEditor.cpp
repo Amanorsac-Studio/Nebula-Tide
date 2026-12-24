@@ -860,6 +860,8 @@ NebulaTideEditor::NebulaTideEditor (NebulaTideProcessor& p)
             });
         });
         addAndMakeVisible (*downloader);
+        if (activation != nullptr)       // the licence comes first; this waits under it
+            activation->toFront (true);
     }
 
     setWantsKeyboardFocus (true);   // piano-key control: A W S E D F T G Y H U J
