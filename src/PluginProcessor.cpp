@@ -219,6 +219,8 @@ juce::File NebulaTideProcessor::userLibraryDir()
 void NebulaTideProcessor::reloadLibrary()
 {
     stopAll();
+    // A decode in flight is reading the containers scanPresets() deletes.
+    loadPool.removeAllJobs (true, 30000);
     scanPresets();          // clears and rescans pads, fx, textures, manifest
 }
 
@@ -748,16 +750,15 @@ void NebulaTideProcessor::startSource (const PresetSource& src)
         juce::AudioBuffer<float> loaded ((int) reader->numChannels, (int) reader->lengthInSamples);
         reader->read (&loaded, 0, (int) reader->lengthInSamples, 0, true, true);
 
-        if (gen != padLoadGen.load())   // user already clicked something newer
-            return;
-
         const juce::SpinLock::ScopedLockType sl (voiceLock);
+        if (gen != padLoadGen.load())   // stopped, or something newer was clicked
+            return;
         for (auto& v : voices)
             v.targetGain = 0.0f;
 
         auto& v = voices[nextVoice];
         nextVoice = (nextVoice + 1) % maxVoices;
-        v.buffer = std::move (loaded);
+        std::swap (v.buffer, loaded);   // the old audio is freed after the lock
         v.sourceSampleRate = reader->sampleRate;
         v.position = 0.0;
         v.gain = 0.0f;
@@ -866,12 +867,11 @@ void NebulaTideProcessor::triggerAux (int cat, int index)
         juce::AudioBuffer<float> loaded ((int) reader->numChannels, (int) reader->lengthInSamples);
         reader->read (&loaded, 0, (int) reader->lengthInSamples, 0, true, true);
 
-        if (gen != auxLoadGen[cat].load())   // superseded by a newer click
-            return;
-
         const juce::SpinLock::ScopedLockType sl (voiceLock);
+        if (gen != auxLoadGen[cat].load())   // stopped, or superseded by a newer click
+            return;
         auto& v = auxVoices[cat];
-        v.buffer = std::move (loaded);
+        std::swap (v.buffer, loaded);   // the old audio is freed after the lock
         v.sourceSampleRate = reader->sampleRate;
         v.position = 0.0;
         v.gain = 0.0f;
@@ -887,6 +887,7 @@ void NebulaTideProcessor::stopAux (int cat)
 {
     if (cat < 0 || cat > 1) return;
     const juce::SpinLock::ScopedLockType sl (voiceLock);
+    auxLoadGen[cat].fetch_add (1);      // and drop one still loading
     auxVoices[cat].targetGain = 0.0f;
 }
 
@@ -916,6 +917,8 @@ void NebulaTideProcessor::toggleAux (int cat)
 void NebulaTideProcessor::stopAll()
 {
     const juce::SpinLock::ScopedLockType sl (voiceLock);
+    // Anything still loading must not start after the stop.
+    cancelLoads();
     for (auto& v : voices)
         v.targetGain = 0.0f;
     // stopping the drone takes the fx/texture stars down with it
@@ -945,7 +948,8 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     auto dispatch = [this, offline] (std::function<void()> fn)
     {
         if (offline) fn();
-        else juce::MessageManager::callAsync (std::move (fn));
+        else juce::MessageManager::callAsync ([alive = std::weak_ptr<int> (lifeToken), fn = std::move (fn)]
+             { if (! alive.expired()) fn(); });
     };
 
     // ── MIDI control ──
@@ -965,10 +969,14 @@ void NebulaTideProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             const int n = m.getNoteNumber();
             if (m.isAllNotesOff())
             {
-                heldNotes.store (0);
+                // It is a controller, not a note, so it has no key zone to test:
+                // what matters is whether a key was being held.
+                if (heldNotes.exchange (0) > 0 && noteGate.load())
+                    dispatch ([this] { if (heldNotes.load() == 0) stopAll(); });
                 for (auto& h : heldKeys) h.store (false);
+                continue;
             }
-            else if (n >= 0 && n < 128)
+            if (n >= 0 && n < 128)
             {
                 heldKeys[n].store (false);
                 if (zoneOf (n) == 1 && heldNotes.load() > 0) heldNotes.fetch_sub (1);
@@ -1205,7 +1213,11 @@ void NebulaTideProcessor::setStateInformation (const void* data, int size)
         // offline render instances never pump the message queue — processBlock
         // picks this up and restores synchronously on the first block
         pendingRestorePad.store (pad);
-        juce::MessageManager::callAsync ([this, pad] { selectPad (pad); });
+        // Hosts often delete an instance before the queue runs.
+        juce::MessageManager::callAsync ([this, pad, alive = std::weak_ptr<int> (lifeToken)]
+        {
+            if (! alive.expired()) selectPad (pad);
+        });
     }
 }
 

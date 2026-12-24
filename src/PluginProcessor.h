@@ -238,6 +238,13 @@ private:
     // counters discard stale loads when the user clicks faster than disk reads.
     juce::ThreadPool loadPool { 1 };
     std::atomic<int> padLoadGen { 0 }, auxLoadGen[2] { { 0 }, { 0 } };
+    void cancelLoads()   // anything still decoding is thrown away when it lands
+    {
+        padLoadGen.fetch_add (1);
+        for (auto& g : auxLoadGen) g.fetch_add (1);
+    }
+    // Queued message-thread work holds a weak copy, and gives up once this is gone.
+    std::shared_ptr<int> lifeToken = std::make_shared<int> (0);
     std::atomic<bool> offlineMode { false };     // host is bouncing: work synchronously
     std::atomic<int> pendingRestorePad { -1 };   // state restore for offline instances
 
