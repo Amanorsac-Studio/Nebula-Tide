@@ -1,0 +1,58 @@
+name: Test the finished installers
+
+# Takes the installers of two finished builds, one of each version, and tries
+# them on clean machines. Publishes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      v1_run: { description: "Run id of the version 1 build", required: true }
+      v2_run: { description: "Run id of the version 2 build", required: true }
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  installers:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, artifact: NebulaTide-Windows, file: "*Setup.exe" }
+          - { os: macos-15, artifact: NebulaTide-macOS, file: "*.pkg" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      V1_RUN: ${{ inputs.v1_run }}
+      V2_RUN: ${{ inputs.v2_run }}
+      ARTIFACT: ${{ matrix.artifact }}
+      FILE: ${{ matrix.file }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Collect the installers
+        run: |
+          set -euo pipefail
+          gh run download "$V1_RUN" -n "$ARTIFACT" -D in/v1
+          gh run download "$V2_RUN" -n "$ARTIFACT" -D in/v2
+          gh release download v1.2.2 -p "$FILE" -D in/old1
+          gh release download build-59 -p "$FILE" -D in/old2
+          find in -type f \( -name "*Setup.exe" -o -name "*.pkg" \) -exec ls -l {} +
+      - name: Plug-in host
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          gh release download --repo Tracktion/pluginval -p "pluginval_Windows.zip" -D pv
+          cd pv && 7z x -y pluginval_Windows.zip > /dev/null
+          echo "PLUGINVAL=$(cygpath -w "$PWD/pluginval.exe")" >> "$GITHUB_ENV"
+      - name: Install, update and remove in every order
+        run: $([ "$RUNNER_OS" = Windows ] && echo python || echo python3) tools/test/installers.py in out/results.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installer-results-${{ runner.os }}
+          path: out/results.md

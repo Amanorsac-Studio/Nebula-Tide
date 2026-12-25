@@ -333,6 +333,8 @@ bool NebulaTideProcessor::installBundledLooseFiles (std::function<void (double)>
 bool NebulaTideProcessor::installBundledLibrary (std::function<void (double)>) { return false; }
 #endif
 
+static juce::File ownLibraryDir();
+
 // Where the app looked for its library — shown in the "not found" panel so a
 // single screenshot from a user tells us exactly what went wrong.
 juce::String NebulaTideProcessor::librarySearchReport()
@@ -340,7 +342,8 @@ juce::String NebulaTideProcessor::librarySearchReport()
     juce::StringArray lines;
     const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
     lines.add ("binary: " + exe.getFullPathName());
-    for (auto base : { juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory)
+    for (auto base : { ownLibraryDir(),
+                       juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory)
                            .getChildFile ("Application Support").getChildFile ("Nebula Tide"),
                        juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory)
                            .getChildFile ("Nebula Tide"),
@@ -348,6 +351,16 @@ juce::String NebulaTideProcessor::librarySearchReport()
                            .getChildFile ("Application Support").getChildFile ("Nebula Tide") })
         lines.add ((base.isDirectory() ? juce::String ("found dir: ") : juce::String ("missing:   ")) + base.getFullPathName());
     return lines.joinIntoString ("\n");
+}
+
+// For checking an installed copy: with NEBULA_SOUND_REPORT set to a file name,
+// each instance adds a line saying which library it found and what is in it.
+// Without the variable, which is always so for customers, nothing happens.
+static void writeSoundReport (const juce::String& line)
+{
+    const auto path = juce::SystemStats::getEnvironmentVariable ("NEBULA_SOUND_REPORT", {});
+    if (juce::File::isAbsolutePath (path))
+        juce::File (path).appendText (line + "\n", false, false, "\n");
 }
 
 //==============================================================================
@@ -358,6 +371,19 @@ NebulaTideProcessor::NebulaTideProcessor()
     formatManager.registerBasicFormats();
     scanPresets();
     applyDefaultBindings();
+    {
+        int pads = 0;
+        for (const auto& g : presets)
+            for (const auto& k : g.keys)
+                if (k.isValid()) ++pads;
+        const int fx = fxSounds.size(), tex = texSounds.size();
+        const auto libs = findLibraryFiles();
+        writeSoundReport (juce::String (JucePlugin_Name) + " " NEBULA_VERSION
+                          + " | " + juce::File::getSpecialLocation (juce::File::hostApplicationPath).getFileName()
+                          + " | sounds=" + juce::String (pads + fx + tex)
+                          + " pads=" + juce::String (pads) + " fx=" + juce::String (fx) + " textures=" + juce::String (tex)
+                          + " | " + (libs.isEmpty() ? juce::String ("no library") : libs.getFirst().getFullPathName()));
+    }
     // in a DAW, piano-roll notes should gate the pad like a sampler does;
     // standalone performers usually want tap-and-sustain
     noteGate.store (wrapperType != wrapperType_Standalone);
@@ -528,10 +554,16 @@ void NebulaTideProcessor::scanPresets()
     if (presets.isEmpty())
     {
         libraries.clear();
+        juce::File libraryFolder;
         for (auto& lib : findLibraryFiles())
         {
             auto reader = std::make_unique<ntlib::Reader>();
             if (! reader->open (lib)) continue;
+
+            // One folder supplies the library: a second one would list the
+            // effects and textures twice.
+            if (! libraries.isEmpty() && lib.getParentDirectory() != libraryFolder) break;
+            libraryFolder = lib.getParentDirectory();
 
             for (const auto& e : reader->getEntries())
             {
@@ -571,6 +603,18 @@ void NebulaTideProcessor::scanPresets()
 
 // Every .ntlib the app can see: beside/inside its own bundle first (so a plugin
 // always finds the copy shipped with it), then the shared install location.
+// Version 1's own copy. The "Nebula Tide" folder was shared with version 2 up to
+// 2.2.4, whose library lacks sixteen of the sounds version 1 comes with.
+static juce::File ownLibraryDir()
+{
+    const auto common = juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory);
+   #if JUCE_MAC
+    return common.getChildFile ("Application Support").getChildFile ("Nebula Tide V1");
+   #else
+    return common.getChildFile ("Nebula Tide V1");
+   #endif
+}
+
 juce::Array<juce::File> NebulaTideProcessor::findLibraryFiles()
 {
     juce::Array<juce::File> found;
@@ -597,7 +641,9 @@ juce::Array<juce::File> NebulaTideProcessor::findLibraryFiles()
     addFrom (app);
     addFrom (app.getChildFile ("Contents").getChildFile ("Resources"));
 
-    // shared install locations
+    addFrom (ownLibraryDir());
+
+    // shared install locations, for a copy updated without its installer
     const auto common = juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory);
     const auto user   = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
     for (auto base : { common, user })

@@ -64,8 +64,7 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |
-          $v = "${{ github.ref_name }}".TrimStart("v")
-          if (-not $v.StartsWith("1")) { $v = "1.0.0" }
+          $v = (Select-String -Path CMakeLists.txt -Pattern 'project\(NebulaTide VERSION ([0-9.]+)\)').Matches[0].Groups[1].Value
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q /DAppVersion=$v installer\NebulaTide.iss
 
       - name: Package portable zip
@@ -204,16 +203,16 @@ jobs:
       - name: Build .pkg installer
         run: |
           set -euo pipefail
-          V="${GITHUB_REF_NAME#v}"; case "$V" in 1*) ;; *) V="1.0.0";; esac
+          V=$(sed -n 's/^project(NebulaTide VERSION \([0-9.]*\)).*/\1/p' CMakeLists.txt)
           R=build-mac/NebulaTide_artefacts/Release
           mkdir -p pkgroot/Applications \
                    "pkgroot/Library/Audio/Plug-Ins/VST3" \
                    "pkgroot/Library/Audio/Plug-Ins/Components" \
-                   "pkgroot/Library/Application Support/Nebula Tide"
+                   "pkgroot/Library/Application Support/Nebula Tide V1"
           ditto "$R/Standalone/$NAME.app" "pkgroot/Applications/$NAME.app"
           ditto "$R/VST3/$NAME.vst3" "pkgroot/Library/Audio/Plug-Ins/VST3/$NAME.vst3"
           ditto "$R/AU/$NAME.component" "pkgroot/Library/Audio/Plug-Ins/Components/$NAME.component"
-          cp NebulaTide.ntlib "pkgroot/Library/Application Support/Nebula Tide/"
+          cp NebulaTide.ntlib "pkgroot/Library/Application Support/Nebula Tide V1/"
 
           # Nothing may be added to the bundles from here on: it would break
           # their signature. The plug-ins look in Application Support themselves.
@@ -222,6 +221,14 @@ jobs:
           mkdir -p scripts
           cat > scripts/postinstall <<'SH'
           #!/bin/sh
+          # Version 1's old copy, unless version 2 or X may be reading that folder.
+          # A larger file is version 2's.
+          OLD="/Library/Application Support/Nebula Tide/NebulaTide.ntlib"
+          NEW="/Library/Application Support/Nebula Tide V1/NebulaTide.ntlib"
+          if [ -f "$OLD" ] && [ -f "$NEW" ] && [ ! -e "/Applications/Nebula Tide V2.app" ] && [ ! -e "/Applications/Nebula Tide X.app" ] \
+             && [ "$(stat -f%z "$OLD")" -le "$(stat -f%z "$NEW")" ]; then
+            rm -f "$OLD"
+          fi
           rm -rf "/Library/Application Support/Nebula Tide/presets"
           rm -rf "/Library/Audio/Plug-Ins/VST3/presets"
           rm -rf "$HOME/Library/Application Support/Nebula Tide/presets"
@@ -243,7 +250,7 @@ jobs:
             i=$((i + 1))
           done
           [ "$i" -ge 3 ] || { echo "::error::expected app, VST3 and AU, found $i bundles"; exit 1; }
-          pkgbuild --root pkgroot --component-plist parts.plist --scripts scripts --identifier com.nebulatide.app \
+          pkgbuild --root pkgroot --component-plist parts.plist --scripts scripts --identifier com.amanorsac.nebulatide.v1.pkg \
                    --version "$V" --install-location / --sign "$PKG_ID" --timestamp "dist/NebulaTide-$V-macOS.pkg"
 
       - name: Notarize the installer
@@ -287,18 +294,19 @@ jobs:
           set -euo pipefail
           sudo installer -pkg "$(ls dist/*.pkg)" -target /
           pkgutil --pkgs | grep -i nebula
-          ls -l "/Library/Application Support/Nebula Tide"
+          ls -l "/Library/Application Support/Nebula Tide V1"
           for b in "/Applications/$NAME.app" "/Library/Audio/Plug-Ins/VST3/$NAME.vst3" "/Library/Audio/Plug-Ins/Components/$NAME.component"; do
             codesign --verify --deep --strict "$b"; xcrun stapler validate "$b"
           done
           killall -9 AudioComponentRegistrar 2>/dev/null || true
           (auval -v aumu Ntid Nblt | tail -12) || echo "::warning::auval did not pass"
-          "/Applications/$NAME.app/Contents/MacOS/$NAME" > app.log 2>&1 &
+          NEBULA_SOUND_REPORT="$PWD/sounds.txt" "/Applications/$NAME.app/Contents/MacOS/$NAME" > app.log 2>&1 &
           APP=$!
           sleep 25
           mkdir -p shot; screencapture -x shot/screen.png || echo "::warning::no screenshot"
           if kill -0 $APP 2>/dev/null; then echo "the app is open"; kill $APP
           else cat app.log; echo "::error::the app closed by itself"; exit 1; fi
+          cat sounds.txt; grep -q "sounds=85 " sounds.txt || { echo "::error::expected 85 sounds"; exit 1; }
 
       - name: Keep the screenshot
         if: always()
