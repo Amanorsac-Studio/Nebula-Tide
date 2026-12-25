@@ -1,31 +1,36 @@
-NEBULA TIDE 1.3.0
-===============
+NEBULA TIDE V2 2.2.4
+====================
 
 An ocean of sound, in every key. Endless drone pads — real recordings in all
 12 keys — with FX and texture layers, inside an interface that's alive.
-Runs as a standalone app and as a VST3 plugin.
+Runs as a standalone app, a VST3 plugin and, on macOS, an Audio Unit (AU).
 
 WINDOWS INSTALL
 ---------------
-1. Run  NebulaTide-1.3.0-Setup.exe
+1. Run  NebulaTide-2.2.4-Setup.exe
    (If Windows SmartScreen appears, click "More info" -> "Run anyway".)
-2. Tick "Install VST3 plugin" to use it inside your DAW.
+2. Choose where the sound library goes. The suggested folder suits most people.
+3. Tick "Install VST3 plugin" to use it inside your DAW.
 
 Installed locations:
-   App ........ C:\Program Files\Nebula Tide\Nebula Tide.exe
-   VST3 ....... C:\Program Files\Common Files\VST3\Nebula Tide.vst3
+   App ........ C:\Program Files\Nebula Tide V2\Nebula Tide V2.exe
+   VST3 ....... C:\Program Files\Common Files\VST3\Nebula Tide V2.vst3
    Sounds ..... C:\ProgramData\Nebula Tide\NebulaTide.ntlib (encrypted)
 
 
 macOS INSTALL
 -------------
-Run  NebulaTide-1.3.0-macOS.pkg  — one installer for everything:
-   App ........ /Applications/Nebula Tide.app
-   VST3 ....... /Library/Audio/Plug-Ins/VST3/Nebula Tide.vst3
-   AU ......... /Library/Audio/Plug-Ins/Components/Nebula Tide.component
+Run  NebulaTide-2.2.4-macOS.pkg  — one installer for everything:
+   App ........ /Applications/Nebula Tide V2.app
+   VST3 ....... /Library/Audio/Plug-Ins/VST3/Nebula Tide V2.vst3
+   AU ......... /Library/Audio/Plug-Ins/Components/Nebula Tide V2.component
    Sounds ..... /Library/Application Support/Nebula Tide/NebulaTide.ntlib (encrypted)
-(If macOS says the installer is from an unidentified developer: right-click
-the .pkg -> Open -> Open.)
+The installer, app and plugins are signed and notarized by Apple.
+
+LICENCE KEY (Windows and macOS)
+-------------------------------
+Enter your licence key when the app first opens. Keys are listed at
+amanorsac.studio under My Apps.
 
 ANDROID: install NebulaTide-V2-Android-Website.apk from the website, or get the
 app from Google Play. The sound library is inside the app; first launch takes a
@@ -35,6 +40,12 @@ which needs an internet connection once; after that none is needed.
 iPad: available through the App Store / TestFlight only (Apple does not allow
 installing iPad apps from a download).
 
+VERSION 1 AND VERSION 2 TOGETHER
+--------------------------------
+Both can be installed. The apps and plugins are separate, but they share one
+sound library file. Install version 1 first and version 2 last. If you remove
+either one on Windows, run the other one's installer again to restore the sounds.
+
 QUICK START
 -----------
 - Click the big square in the middle to start the drone. Click again to stop.
@@ -43,7 +54,10 @@ QUICK START
   sound, the infinity symbol toggles looping, drag up/down on a star = volume.
 - ROOM / PLATE / HALL choose the reverb character; MIX / SIZE / DAMP fine-tune.
 - < > at the top switch presets. The whole interface re-colours per preset.
-- KEYS (top right) shows a Kontakt-style keyboard with the MIDI zones.
+- + BLEND adds a second preset on top of the first.
+- STUDIO opens the preset dashboard. SETLIST lines up the songs for a set.
+- SLEEP opens the night screen: sleep timer, wake-up time, breathing guide and
+  a separate night volume.
 
 PLAY IT FROM A KEYBOARD OR MIDI DEVICE
 --------------------------------------
@@ -58,4 +72,5 @@ PLAY IT FROM A KEYBOARD OR MIDI DEVICE
 
 UNINSTALL
 ---------
-Windows Settings -> Apps -> Nebula Tide -> Uninstall.
+Windows: Settings -> Apps -> Nebula Tide V2 -> Uninstall.
+macOS: delete the app and plugins from the locations listed above.
