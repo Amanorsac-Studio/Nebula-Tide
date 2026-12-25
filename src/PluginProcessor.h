@@ -183,6 +183,7 @@ public:
     static void setUserChosenLibraryDir (const juce::File& dir);
     static juce::File currentLibraryFile();      // the .ntlib actually in use
     static juce::File defaultLibraryDir();       // where the installer puts it
+    static juce::File sharedLibraryDir();        // version 1's, used up to 2.2.4
 
     // Version notice only — a few hundred bytes, once per launch, never any
     // content. No connection = no check; the app is fully functional offline.

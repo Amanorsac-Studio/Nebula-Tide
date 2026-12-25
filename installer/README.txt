@@ -1,4 +1,4 @@
-NEBULA TIDE V2 2.2.4
+NEBULA TIDE V2 2.2.5
 ====================
 
 An ocean of sound, in every key. Endless drone pads — real recordings in all
@@ -7,7 +7,7 @@ Runs as a standalone app, a VST3 plugin and, on macOS, an Audio Unit (AU).
 
 WINDOWS INSTALL
 ---------------
-1. Run  NebulaTide-2.2.4-Setup.exe
+1. Run  NebulaTide-2.2.5-Setup.exe
    (If Windows SmartScreen appears, click "More info" -> "Run anyway".)
 2. Choose where the sound library goes. The suggested folder suits most people.
 3. Tick "Install VST3 plugin" to use it inside your DAW.
@@ -15,16 +15,16 @@ WINDOWS INSTALL
 Installed locations:
    App ........ C:\Program Files\Nebula Tide V2\Nebula Tide V2.exe
    VST3 ....... C:\Program Files\Common Files\VST3\Nebula Tide V2.vst3
-   Sounds ..... C:\ProgramData\Nebula Tide\NebulaTide.ntlib (encrypted)
+   Sounds ..... C:\ProgramData\Nebula Tide V2\NebulaTide.ntlib (encrypted)
 
 
 macOS INSTALL
 -------------
-Run  NebulaTide-2.2.4-macOS.pkg  — one installer for everything:
+Run  NebulaTide-2.2.5-macOS.pkg  — one installer for everything:
    App ........ /Applications/Nebula Tide V2.app
    VST3 ....... /Library/Audio/Plug-Ins/VST3/Nebula Tide V2.vst3
    AU ......... /Library/Audio/Plug-Ins/Components/Nebula Tide V2.component
-   Sounds ..... /Library/Application Support/Nebula Tide/NebulaTide.ntlib (encrypted)
+   Sounds ..... /Library/Application Support/Nebula Tide V2/NebulaTide.ntlib (encrypted)
 The installer, app and plugins are signed and notarized by Apple.
 
 LICENCE KEY (Windows and macOS)
@@ -42,9 +42,10 @@ installing iPad apps from a download).
 
 VERSION 1 AND VERSION 2 TOGETHER
 --------------------------------
-Both can be installed. The apps and plugins are separate, but they share one
-sound library file. Install version 1 first and version 2 last. If you remove
-either one on Windows, run the other one's installer again to restore the sounds.
+Both can be installed, in either order. The apps, plugins and sound libraries are
+separate, so installing or removing one leaves the other working.
+Updating from 2.2.4 or earlier moves the sounds to version 2's own folder. A
+folder you chose yourself is kept.
 
 QUICK START
 -----------

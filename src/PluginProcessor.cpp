@@ -159,23 +159,26 @@ static juce::File findPresetsDir()
     for (int up = 0; up < 6 && dir.exists(); ++up)
     {
         const auto candidate = dir.getChildFile ("presets");
-        if (candidate.isDirectory()) return preferTestLibrary (candidate);
+        // Version 1 up to 1.1.7 kept its sounds beside the installed plug-ins.
+        const auto above = dir.getParentDirectory().getFileName();
+        const bool sharedPluginFolder = above == "Common Files" || above == "Plug-Ins";
+        if (candidate.isDirectory() && ! sharedPluginFolder) return preferTestLibrary (candidate);
         dir = dir.getParentDirectory();
     }
 
     for (auto candidate : {
-        // macOS: the installer writes /Library/Application Support/Nebula Tide/presets
+        // macOS: the installer writes /Library/Application Support/Nebula Tide V2/presets
         // (JUCE's commonApplicationDataDirectory is /Library on Mac, so add both)
         juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory)
-            .getChildFile ("Application Support").getChildFile ("Nebula Tide").getChildFile ("presets"),
+            .getChildFile ("Application Support").getChildFile ("Nebula Tide V2").getChildFile ("presets"),
         juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-            .getChildFile ("Application Support").getChildFile ("Nebula Tide").getChildFile ("presets"),
+            .getChildFile ("Application Support").getChildFile ("Nebula Tide V2").getChildFile ("presets"),
         juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory)
-            .getChildFile ("Nebula Tide").getChildFile ("presets"),           // ProgramData / Library
+            .getChildFile ("Nebula Tide V2").getChildFile ("presets"),           // ProgramData / Library
         juce::File::getSpecialLocation (juce::File::globalApplicationsDirectory)
-            .getChildFile ("Nebula Tide").getChildFile ("presets"),           // Program Files install
+            .getChildFile ("Nebula Tide V2").getChildFile ("presets"),           // Program Files install
         juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-            .getChildFile ("Nebula Tide").getChildFile ("presets") })        // per-user
+            .getChildFile ("Nebula Tide V2").getChildFile ("presets") })        // per-user
         if (candidate.isDirectory()) return preferTestLibrary (candidate);
 
     return {};
@@ -334,7 +337,8 @@ juce::String NebulaTideProcessor::librarySearchReport()
     const auto pick = userChosenLibraryDir();
     lines.add ("chosen folder: " + (pick == juce::File() ? juce::String ("(none set)")
                                                          : pick.getFullPathName()));
-    for (auto base : { juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory)
+    for (auto base : { defaultLibraryDir(),
+                       juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory)
                            .getChildFile ("Application Support").getChildFile ("Nebula Tide"),
                        juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory)
                            .getChildFile ("Nebula Tide"),
@@ -342,6 +346,16 @@ juce::String NebulaTideProcessor::librarySearchReport()
                            .getChildFile ("Application Support").getChildFile ("Nebula Tide") })
         lines.add ((base.isDirectory() ? juce::String ("found dir: ") : juce::String ("missing:   ")) + base.getFullPathName());
     return lines.joinIntoString ("\n");
+}
+
+// For checking an installed copy: with NEBULA_SOUND_REPORT set to a file name,
+// each instance adds a line saying which library it found and what is in it.
+// Without the variable, which is always so for customers, nothing happens.
+static void writeSoundReport (const juce::String& line)
+{
+    const auto path = juce::SystemStats::getEnvironmentVariable ("NEBULA_SOUND_REPORT", {});
+    if (juce::File::isAbsolutePath (path))
+        juce::File (path).appendText (line + "\n", false, false, "\n");
 }
 
 //==============================================================================
@@ -355,6 +369,19 @@ NebulaTideProcessor::NebulaTideProcessor()
         voices[i].layer = i / 2;
     scanPresets();
     applyDefaultBindings();
+    {
+        int pads = 0;
+        for (const auto& g : presets)
+            if (! g.isUser) for (const auto& k : g.keys)
+                if (k.isValid()) ++pads;
+        const int fx = [&] { int n = 0; for (const auto& s : getAuxSounds (0)) if (! isUserAux (s)) ++n; return n; }(), tex = [&] { int n = 0; for (const auto& s : getAuxSounds (1)) if (! isUserAux (s)) ++n; return n; }();
+        const auto libs = findLibraryFiles();
+        writeSoundReport (juce::String (JucePlugin_Name) + " " NEBULA_VERSION
+                          + " | " + juce::File::getSpecialLocation (juce::File::hostApplicationPath).getFileName()
+                          + " | sounds=" + juce::String (pads + fx + tex)
+                          + " pads=" + juce::String (pads) + " fx=" + juce::String (fx) + " textures=" + juce::String (tex)
+                          + " | " + (libs.isEmpty() ? juce::String ("no library") : libs.getFirst().getFullPathName()));
+    }
     // in a DAW, piano-roll notes should gate the pad like a sampler does;
     // standalone performers usually want tap-and-sustain
     noteGate.store (wrapperType != wrapperType_Standalone);
@@ -561,10 +588,16 @@ void NebulaTideProcessor::scanPresets()
     if (presets.isEmpty())
     {
         libraries.clear();
+        juce::File libraryFolder;
         for (auto& lib : findLibraryFiles())
         {
             auto reader = std::make_unique<ntlib::Reader>();
             if (! reader->open (lib)) continue;
+
+            // One folder supplies the library. Adding a second one, such as
+            // version 1's, would list its effects and textures twice.
+            if (! libraries.isEmpty() && lib.getParentDirectory() != libraryFolder) break;
+            libraryFolder = lib.getParentDirectory();
 
             for (const auto& e : reader->getEntries())
             {
@@ -623,7 +656,15 @@ juce::File NebulaTideProcessor::userChosenLibraryDir()
     const auto f = libraryPointerFile();
     if (! f.existsAsFile()) return {};
     const juce::File dir (f.loadFileAsString().trim());
-    return dir.isDirectory() ? dir : juce::File();
+    if (! dir.isDirectory()) return {};
+
+    // Installers up to 2.2.4 always wrote this file, so the folder shared with
+    // version 1 is not a choice anyone made. Once version 2 has its own copy,
+    // that is the one to use.
+    if (dir == sharedLibraryDir()
+        && defaultLibraryDir().getNumberOfChildFiles (juce::File::findFiles, "*.ntlib") > 0)
+        return {};
+    return dir;
 }
 
 void NebulaTideProcessor::setUserChosenLibraryDir (const juce::File& dir)
@@ -634,11 +675,20 @@ void NebulaTideProcessor::setUserChosenLibraryDir (const juce::File& dir)
     else                     f.replaceWithText (dir.getFullPathName());
 }
 
-juce::File NebulaTideProcessor::defaultLibraryDir()
+static juce::File machineLibraryDir (const char* product)
 {
-    return juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory)
-               .getChildFile ("Nebula Tide");
+    const auto common = juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory);
+   #if JUCE_MAC
+    return common.getChildFile ("Application Support").getChildFile (product);   // /Library/...
+   #else
+    return common.getChildFile (product);                                        // ProgramData
+   #endif
 }
+
+juce::File NebulaTideProcessor::defaultLibraryDir() { return machineLibraryDir ("Nebula Tide V2"); }
+
+// Version 1's folder, which version 2 also used up to 2.2.4.
+juce::File NebulaTideProcessor::sharedLibraryDir()  { return machineLibraryDir ("Nebula Tide"); }
 
 juce::File NebulaTideProcessor::currentLibraryFile()
 {
@@ -679,6 +729,10 @@ juce::Array<juce::File> NebulaTideProcessor::findLibraryFiles()
     // shared install locations
     const auto common = juce::File::getSpecialLocation (juce::File::commonApplicationDataDirectory);
     const auto user   = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+    addFrom (defaultLibraryDir());
+
+    // Only for a copy updated without its installer: version 1's folder, which
+    // version 2 shared up to 2.2.4.
     for (auto base : { common, user })
     {
         addFrom (base.getChildFile ("Nebula Tide"));
