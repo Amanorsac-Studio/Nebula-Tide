@@ -86,9 +86,42 @@ jobs:
     if: ${{ !startsWith(github.ref, 'refs/heads/ci-') }}
     runs-on: macos-15
     env:
-      HAS_MAC_SIGNING: ${{ secrets.MAC_CERT_P12 != '' }}
+      NAME: Nebula Tide
     steps:
       - uses: actions/checkout@v4
+
+      # Everything that can be missing is checked before the long build.
+      - name: Signing keys
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          MAC_INSTALLER_P12: ${{ secrets.MAC_INSTALLER_P12 }}
+          MAC_INSTALLER_PASSWORD: ${{ secrets.MAC_INSTALLER_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          PASS="$(openssl rand -base64 24)"
+          security create-keychain -p "$PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$PASS" "$KEYCHAIN"
+          add () {   # name, base64 certificate, password
+            local p12="$RUNNER_TEMP/$1.p12"
+            [ -n "$2" ] || { echo "::error::$1 is empty"; exit 1; }
+            printf %s "$2" | tr -d '[:space:]' | base64 --decode > "$p12" || { echo "::error::$1 is not valid base64"; exit 1; }
+            security import "$p12" -k "$KEYCHAIN" -P "$(printf %s "$3" | tr -d '[:space:]')" -f pkcs12 \
+              -T /usr/bin/codesign -T /usr/bin/security -T /usr/bin/pkgbuild -T /usr/bin/productsign
+            rm -f "$p12"
+          }
+          add MAC_CERT_P12 "$MAC_CERT_P12" "$MAC_CERT_PASSWORD"
+          add MAC_INSTALLER_P12 "$MAC_INSTALLER_P12" "$MAC_INSTALLER_PASSWORD"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PASS" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"' | xargs)
+          APP_ID=$(security find-identity -v "$KEYCHAIN" | awk -F'"' '/Developer ID Application/{print $2; exit}')
+          PKG_ID=$(security find-identity -v "$KEYCHAIN" | awk -F'"' '/Developer ID Installer/{print $2; exit}')
+          [ -n "$APP_ID" ] || { echo "::error::MAC_CERT_P12 holds no Developer ID Application certificate"; exit 1; }
+          [ -n "$PKG_ID" ] || { echo "::error::MAC_INSTALLER_P12 holds no Developer ID Installer certificate"; exit 1; }
+          echo "APP_ID=$APP_ID" >> "$GITHUB_ENV"
+          echo "PKG_ID=$PKG_ID" >> "$GITHUB_ENV"
 
       - name: Configure (universal Intel + Apple Silicon, macOS 10.13+)
         run: >
@@ -99,97 +132,37 @@ jobs:
       - name: Build (Standalone + VST3 + AU)
         run: cmake --build build-mac --config Release --target NebulaTide_Standalone NebulaTide_VST3 NebulaTide_AU
 
-      # Optional codesign + notarize — runs only when signing secrets exist.
-      # Repo secrets: MAC_CERT_P12 (base64), MAC_CERT_PASSWORD, APPLE_ID,
-      # APPLE_TEAM_ID, APPLE_APP_PASSWORD
+      # The app and both plug-ins, each with Apple's approval attached.
       - name: Sign & notarize
-        if: env.HAS_MAC_SIGNING == 'true'
         env:
-          # Every secret arrives through env, never interpolated into the
-          # script. An expression pasted inline would put the certificate into
-          # the command text itself, where line wrapping and log masking can
-          # alter it before base64 ever sees it.
-          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
-          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          # Notarisation takes either an App Store Connect API key, which is
-          # scoped to the team and revocable on its own, or the older Apple ID
-          # and app-specific password pair. The key is preferred when present.
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          # Check the secrets before using them. Without this the only symptom
-          # is "base64: stdin: error decoding base64 input stream", which says
-          # nothing about which secret is wrong or what a right one looks like.
-          # Pasting into the GitHub secret form carries a trailing newline more
-          # often than anyone expects. security import then reports "MAC
-          # verification failed (wrong password?)", which sends you hunting the
-          # certificate when the password is what is wrong. The length is
-          # printed so a password that is empty, or one character longer than
-          # you think, shows up here instead of as a cryptic import failure.
-          MAC_CERT_PASSWORD=$(printf %s "$MAC_CERT_PASSWORD" | tr -d '[:space:]')
-          echo "certificate password length: ${#MAC_CERT_PASSWORD}"
-          P12="$RUNNER_TEMP/cert.p12"
-          fail=0
-          clean=$(printf %s "$MAC_CERT_P12" | tr -d '[:space:]')
-          if ! printf %s "$clean" | base64 --decode > "$P12" 2>/dev/null; then
-            echo "::error::MAC_CERT_P12 is not valid base64 (${#clean} characters after whitespace was stripped). It should be the output of: base64 -i developerID_xxx.p12"
-            fail=1
-          elif [ "$(wc -c < "$P12")" -lt 1000 ]; then
-            echo "::error::MAC_CERT_P12 decodes to only $(wc -c < "$P12") bytes. A Developer ID certificate is a few kilobytes, so this is probably not the .p12 file."
-            fail=1
+          set -euo pipefail
+          R=build-mac/NebulaTide_artefacts/Release
+          mkdir -p notarize
+          for b in "$R/Standalone/$NAME.app" "$R/VST3/$NAME.vst3" "$R/AU/$NAME.component"; do
+            codesign --deep --force --timestamp --options runtime --sign "$APP_ID" "$b"
+            codesign --verify --deep --strict "$b"
+            lipo -archs "$b/Contents/MacOS/$NAME"
+            ditto "$b" "notarize/$(basename "$b")"
+          done
+          P=notarize.zip
+          ditto -c -k notarize "$P"
+          KEY="$RUNNER_TEMP/asc.p8"
+          printf %s "$ASC_KEY_P8" | tr -d '[:space:]' | base64 --decode > "$KEY"
+          auth=(--key "$KEY" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID")
+          xcrun notarytool submit "$P" "${auth[@]}" --wait --output-format json | tee notary.json
+          if [ "$(plutil -extract status raw -o - notary.json)" != Accepted ]; then
+            xcrun notarytool log "$(plutil -extract id raw -o - notary.json)" "${auth[@]}" || true
+            rm -f "$KEY"; echo "::error::Apple did not accept $P"; exit 1
           fi
-          [ -n "$MAC_CERT_PASSWORD" ] || { echo "::error::MAC_CERT_PASSWORD is empty. It is the password set when the .p12 was exported from Keychain Access."; fail=1; }
-          [ -n "$APPLE_TEAM_ID" ]     || { echo "::error::APPLE_TEAM_ID is empty. It is the ten-character team identifier."; fail=1; }
-
-          if [ -n "$ASC_KEY_P8" ] && [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ]; then
-            NOTARY=asc
-          elif [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_PASSWORD" ]; then
-            NOTARY=appleid
-          else
-            echo "::error::No notarisation credentials. Set either ASC_KEY_P8 + ASC_KEY_ID + ASC_ISSUER_ID (an App Store Connect API key) or APPLE_ID + APPLE_APP_PASSWORD."
-            fail=1
-          fi
-          [ "$fail" = 0 ] || exit 1
-          echo "Notarising with: $NOTARY"
-
-          # The filename must end in .keychain-db. Recent macOS runners store a
-          # keychain created as "foo.keychain" under that name anyway, and every
-          # later security call then fails to find it.
-          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
-          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security import "$P12" -k "$KEYCHAIN" -P "$MAC_CERT_PASSWORD" -f pkcs12 \
-            -T /usr/bin/codesign -T /usr/bin/security -T /usr/bin/productbuild
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
-            -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
-          security list-keychains -d user -s "$KEYCHAIN" \
-            $(security list-keychains -d user | tr -d '"' | xargs)
-          rm -f "$P12"
-
-          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F'"' 'NR==1{print $2}')
-          [ -n "$IDENTITY" ] || { echo "::error::the certificate imported but no codesigning identity came out of it"; exit 1; }
-          echo "Signing identity found"
-
-          APP="build-mac/NebulaTide_artefacts/Release/Standalone/Nebula Tide.app"
-          codesign --deep --force --options runtime --sign "$IDENTITY" "$APP"
-          ditto -c -k --keepParent "$APP" NebulaTide-mac.zip
-          if [ "$NOTARY" = asc ]; then
-            KEY="$RUNNER_TEMP/asc.p8"
-            printf %s "$ASC_KEY_P8" | tr -d '[:space:]' | base64 --decode > "$KEY"
-            xcrun notarytool submit NebulaTide-mac.zip \
-              --key "$KEY" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait
-            rm -f "$KEY"
-          else
-            xcrun notarytool submit NebulaTide-mac.zip \
-              --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
-          fi
-          xcrun stapler staple "$APP"
+          rm -f "$KEY"
+          for b in "$R/Standalone/$NAME.app" "$R/VST3/$NAME.vst3" "$R/AU/$NAME.component"; do
+            xcrun stapler staple "$b"
+          done
+          rm -rf notarize notarize.zip
 
       - name: Fetch sound library
         env:
@@ -230,23 +203,20 @@ jobs:
 
       - name: Build .pkg installer
         run: |
+          set -euo pipefail
           V="${GITHUB_REF_NAME#v}"; case "$V" in 1*) ;; *) V="1.0.0";; esac
           R=build-mac/NebulaTide_artefacts/Release
           mkdir -p pkgroot/Applications \
                    "pkgroot/Library/Audio/Plug-Ins/VST3" \
                    "pkgroot/Library/Audio/Plug-Ins/Components" \
                    "pkgroot/Library/Application Support/Nebula Tide"
-          cp -R "$R/Standalone/Nebula Tide.app" pkgroot/Applications/
-          cp -R "$R/VST3/Nebula Tide.vst3" "pkgroot/Library/Audio/Plug-Ins/VST3/"
-          cp -R "$R/AU/Nebula Tide.component" "pkgroot/Library/Audio/Plug-Ins/Components/"
+          ditto "$R/Standalone/$NAME.app" "pkgroot/Applications/$NAME.app"
+          ditto "$R/VST3/$NAME.vst3" "pkgroot/Library/Audio/Plug-Ins/VST3/$NAME.vst3"
+          ditto "$R/AU/$NAME.component" "pkgroot/Library/Audio/Plug-Ins/Components/$NAME.component"
           cp NebulaTide.ntlib "pkgroot/Library/Application Support/Nebula Tide/"
 
-          # belt-and-braces for the plugin: a link to the library INSIDE each
-          # bundle, so the VST3/AU find it regardless of DAW sandboxing
-          ln -s "/Library/Application Support/Nebula Tide/NebulaTide.ntlib" \
-                "pkgroot/Library/Audio/Plug-Ins/VST3/Nebula Tide.vst3/Contents/Resources/NebulaTide.ntlib" || true
-          ln -s "/Library/Application Support/Nebula Tide/NebulaTide.ntlib" \
-                "pkgroot/Library/Audio/Plug-Ins/Components/Nebula Tide.component/Contents/Resources/NebulaTide.ntlib" || true
+          # Nothing may be added to the bundles from here on: it would break
+          # their signature. The plug-ins look in Application Support themselves.
 
           # remove the old unencrypted folder left by versions up to 1.1.7
           mkdir -p scripts
@@ -274,7 +244,27 @@ jobs:
           done
           [ "$i" -ge 3 ] || { echo "::error::expected app, VST3 and AU, found $i bundles"; exit 1; }
           pkgbuild --root pkgroot --component-plist parts.plist --scripts scripts --identifier com.nebulatide.app \
-                   --version "$V" --install-location / "dist/NebulaTide-$V-macOS.pkg"
+                   --version "$V" --install-location / --sign "$PKG_ID" --timestamp "dist/NebulaTide-$V-macOS.pkg"
+
+      - name: Notarize the installer
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          P=$(ls dist/*.pkg)
+          KEY="$RUNNER_TEMP/asc.p8"
+          printf %s "$ASC_KEY_P8" | tr -d '[:space:]' | base64 --decode > "$KEY"
+          auth=(--key "$KEY" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID")
+          xcrun notarytool submit "$P" "${auth[@]}" --wait --output-format json | tee notary.json
+          if [ "$(plutil -extract status raw -o - notary.json)" != Accepted ]; then
+            xcrun notarytool log "$(plutil -extract id raw -o - notary.json)" "${auth[@]}" || true
+            rm -f "$KEY"; echo "::error::Apple did not accept $P"; exit 1
+          fi
+          rm -f "$KEY"
+          xcrun stapler staple "$P"
+          spctl --assess --type install -vv "$P"
 
       - name: Package zips
         run: |
@@ -289,6 +279,34 @@ jobs:
         with:
           name: NebulaTide-macOS
           path: dist/*
+
+      # What a customer does. If the app will not stay open, this is not released.
+      - name: Install it and open it
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          sudo installer -pkg "$(ls dist/*.pkg)" -target /
+          pkgutil --pkgs | grep -i nebula
+          ls -l "/Library/Application Support/Nebula Tide"
+          for b in "/Applications/$NAME.app" "/Library/Audio/Plug-Ins/VST3/$NAME.vst3" "/Library/Audio/Plug-Ins/Components/$NAME.component"; do
+            codesign --verify --deep --strict "$b"; xcrun stapler validate "$b"
+          done
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          (auval -v aumu Ntid Nblt | tail -12) || echo "::warning::auval did not pass"
+          "/Applications/$NAME.app/Contents/MacOS/$NAME" > app.log 2>&1 &
+          APP=$!
+          sleep 25
+          mkdir -p shot; screencapture -x shot/screen.png || echo "::warning::no screenshot"
+          if kill -0 $APP 2>/dev/null; then echo "the app is open"; kill $APP
+          else cat app.log; echo "::error::the app closed by itself"; exit 1; fi
+
+      - name: Keep the screenshot
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-screenshot
+          path: shot/*
 
   # ──────────────────────────────────────────────────────────────────────────
   ios:
@@ -532,6 +550,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           name: Nebula Tide ${{ github.ref_name }}
+          make_latest: false   # version 2 is the current product
           files: |
             artifacts/NebulaTide-Windows/*
             artifacts/NebulaTide-macOS/*
