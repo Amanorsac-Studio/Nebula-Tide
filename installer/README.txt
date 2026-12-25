@@ -1,13 +1,13 @@
-NEBULA TIDE 1.3.0
+NEBULA TIDE 1.3.3
 ===============
 
 An ocean of sound, in every key. Endless drone pads — real recordings in all
 12 keys — with FX and texture layers, inside an interface that's alive.
-Runs as a standalone app and as a VST3 plugin.
+Runs as a standalone app, a VST3 plugin and, on macOS, an Audio Unit (AU).
 
 WINDOWS INSTALL
 ---------------
-1. Run  NebulaTide-1.3.0-Setup.exe
+1. Run  NebulaTide-1.3.3-Setup.exe
    (If Windows SmartScreen appears, click "More info" -> "Run anyway".)
 2. Tick "Install VST3 plugin" to use it inside your DAW.
 
@@ -19,20 +19,25 @@ Installed locations:
 
 macOS INSTALL
 -------------
-Run  NebulaTide-1.3.0-macOS.pkg  — one installer for everything:
+Run  NebulaTide-1.3.3-macOS.pkg  — one installer for everything:
    App ........ /Applications/Nebula Tide.app
    VST3 ....... /Library/Audio/Plug-Ins/VST3/Nebula Tide.vst3
    AU ......... /Library/Audio/Plug-Ins/Components/Nebula Tide.component
    Sounds ..... /Library/Application Support/Nebula Tide/NebulaTide.ntlib (encrypted)
-(If macOS says the installer is from an unidentified developer: right-click
-the .pkg -> Open -> Open.)
+The installer, app and plugins are signed and notarized by Apple.
 
-ANDROID: install NebulaTide-Android*.apk (sideload) or via Google Play. The sound
+ANDROID: install NebulaTide-Android.apk (sideload) or via Google Play. The sound
 library is inside the app; first launch takes a moment to unpack it. No internet
 connection is ever needed.
 
 iPad: available through the App Store / TestFlight only (Apple does not allow
 installing iPad apps from a download).
+
+VERSION 1 AND VERSION 2 TOGETHER
+--------------------------------
+Both can be installed. The apps and plugins are separate, but they share one
+sound library file. Install version 1 first and version 2 last. If you remove
+either one on Windows, run the other one's installer again to restore the sounds.
 
 QUICK START
 -----------
@@ -57,4 +62,5 @@ PLAY IT FROM A KEYBOARD OR MIDI DEVICE
 
 UNINSTALL
 ---------
-Windows Settings -> Apps -> Nebula Tide -> Uninstall.
+Windows: Settings -> Apps -> Nebula Tide -> Uninstall.
+macOS: delete the app and plugins from the locations listed above.
