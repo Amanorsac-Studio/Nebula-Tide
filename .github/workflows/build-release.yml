@@ -614,8 +614,7 @@ jobs:
       # Apple has just deprecated. Every one of those has happened here, and
       # each time a perfectly good build was thrown away with the job.
       - name: Publish to build release
-        if: github.ref_type == 'tag'
-        if: always()
+        if: ${{ (always()) && github.ref_type == 'tag' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
